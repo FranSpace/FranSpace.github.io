@@ -4,6 +4,7 @@
   const shelf = document.querySelector('.shelf');
   const stage = shelf.querySelector('.stage');
   const opener = document.getElementById('open-volume');
+  const actionText = opener?.querySelector('[data-action-label]') || opener;
   const previousButton = document.getElementById('prev');
   const nextButton = document.getElementById('next');
   const total = document.getElementById('book-total');
@@ -18,14 +19,15 @@
   probe.style.cssText = 'position:absolute;width:0;height:var(--book-h);visibility:hidden;pointer-events:none';
   shelf.append(probe);
 
-  let width = 0, height = 0, spineWidth = 0, coverWidth = 0, pitch = 0;
+  let width = 0, height = 0, spineWidth = 0, coverWidth = 0;
+  let perspective = 2000, gap = 0, inputPitch = 0;
   let centerX = 0, centerY = 0;
   let position = 0;
   let goal = position, previousIndex = -1;
   let drag = null, suppressClickUntil = 0, wheelTimer = 0;
   let hover = -1, pointer = null, pitchTilt = 0, yawTilt = 0;
   let frameId = 0, lastFrame = 0, needsLayout = true;
-  let closedYaw = 0, closedWidth = 0, groupOffset = 0;
+  let closedYaw = 0, fittedPosition = NaN;
   let savedId = null;
   try { savedId = sessionStorage.getItem(selectionKey); } catch { /* Storage is optional. */ }
 
@@ -81,7 +83,6 @@
     box.className = 'volume tape';
     box.dataset.id = item.id;
     box.tabIndex = -1;
-    box.setAttribute('aria-label', item.title);
     const {spine, cover, edge} = window.createVolumeFaces(item, index);
     const faces = edge ? [spine, cover, edge] : [spine, cover];
     faces.forEach(face => face.setAttribute('aria-hidden', 'true'));
@@ -97,7 +98,16 @@
       if (Math.round(position) === index) openCurrent();
       else goTo(index);
     });
-    return {box, cover, spine, lift: 0, selected: null, visible: null, r: NaN};
+    return {box, cover, spine, x: 0, lift: 0, selected: null, visible: null, r: NaN};
+  }
+
+  const radians = degrees => degrees * Math.PI / 180;
+  function projectedWidth(open) {
+    const yaw = radians(closedYaw + (-86 - closedYaw) * open);
+    const roll = radians(3.7 * open);
+    const face = spineWidth * Math.cos(yaw) + coverWidth * Math.abs(Math.sin(yaw));
+    const scale = perspective / (perspective - height * .48 * open);
+    return (face * Math.cos(roll) + height * Math.sin(roll)) * scale;
   }
 
   function measure() {
@@ -107,34 +117,41 @@
     if (!width || !height) return;
     centerX = rect.left + width / 2;
     centerY = rect.top + rect.height / 2;
+    perspective = parseFloat(getComputedStyle(shelf).perspective) || 2000;
     spineWidth = height * 0.19;
     coverWidth = height * 0.68;
-    const availablePitch = (width * .91 - coverWidth) / Math.max(1, books.length - 1);
-    pitch = clamp(availablePitch, height * .235, height * .48);
-    // A roomy display shows a sliver of each closed cover. Narrow shelves stand the books upright.
-    closedYaw = -clamp((pitch / height - .2) * 53, 2, 15);
-    const radians = -closedYaw * Math.PI / 180;
-    closedWidth = spineWidth * Math.cos(radians) + coverWidth * Math.sin(radians);
+    const availablePitch = (width * .925 - projectedWidth(1)) / Math.max(1, books.length - 1);
+    // Four or more entries fill the display. A pair stays together, with the same spacing as a small group.
+    let pitch = Math.max(height * .235, availablePitch);
+    if (books.length < 4) pitch = Math.min(pitch, height * .94);
+    const faceTarget = pitch - clamp(pitch * .14, height * .025, height * .12);
+    const diagonal = Math.hypot(spineWidth, coverWidth);
+    const yaw = Math.asin(clamp(faceTarget / diagonal, 0, 1)) - Math.atan2(spineWidth, coverWidth);
+    closedYaw = -clamp(yaw * 180 / Math.PI, 2, 26);
+    gap = Math.max(height * .018, pitch - projectedWidth(0));
+    inputPitch = Math.min(pitch, height * .48);
+    fittedPosition = NaN;
     shelf.style.setProperty('--spine-w', spineWidth + 'px');
     shelf.style.setProperty('--cover-w', coverWidth + 'px');
   }
 
-  function xAt(r) {
-    const bend = Math.abs(r) < 1 ? (r + Math.sin(Math.PI * r) / Math.PI) / 2 : Math.sign(r) / 2;
-    return r * pitch + (coverWidth - closedWidth + height * .04) * bend;
-  }
-
-  function faceWidth(r) {
-    return closedWidth + (coverWidth - closedWidth) * smooth(Math.max(0, 1 - Math.abs(r)));
-  }
-
   function fitGroup() {
-    const first = -position, last = books.length - 1 - position;
-    const leftEdge = xAt(first) - faceWidth(first) / 2;
-    const rightEdge = xAt(last) + faceWidth(last) / 2;
-    // Centre a small collection as a whole. Scroll a longer one only as far as keeps its open book in view.
-    const maxShift = Math.max(0, width / 2 - coverWidth * .62 - 12);
-    groupOffset = clamp(-(leftEdge + rightEdge) / 2, -maxShift, maxShift);
+    if (fittedPosition === position || !volumes.length) return;
+    fittedPosition = position;
+    let extent = 0;
+    for (let i = 0; i < volumes.length; i++) {
+      const open = smooth(Math.max(0, 1 - Math.abs(i - position)));
+      const face = projectedWidth(open);
+      volumes[i].x = extent + face / 2;
+      extent += face + gap;
+    }
+    extent -= gap;
+    const left = Math.floor(position), right = Math.ceil(position);
+    const focus = volumes[left].x + (volumes[right].x - volumes[left].x) * (position - left);
+    const room = Math.max(0, (width - projectedWidth(1)) / 2 - 12);
+    // Centre short rows in full. For a long row, pan just enough to keep the selected item inside the display.
+    const offset = clamp(focus - extent / 2, -room, room) - focus;
+    for (const volume of volumes) volume.x += offset;
   }
 
   function updateCaption(direction) {
@@ -155,7 +172,11 @@
         });
       }
     });
-    if (opener) opener.setAttribute('aria-label', '打开 · ' + item.title);
+    if (opener) {
+      const action = item.actionLabel || '查看详情';
+      actionText.textContent = action;
+      opener.setAttribute('aria-label', action + '，' + item.title);
+    }
     previousIndex = index;
   }
 
@@ -172,8 +193,11 @@
         volume.box.tabIndex = selectedNow ? 0 : -1;
         volume.box.classList.toggle('active', selectedNow);
         volume.box.setAttribute('aria-pressed', String(selectedNow));
+        const item = books[slot];
+        const action = selectedNow ? (item.actionLabel || '查看详情') : '选择第' + (slot + 1) + '项';
+        volume.box.setAttribute('aria-label', action + '，' + item.title);
       }
-      const x = xAt(r) + groupOffset;
+      const x = volume.x;
       const visible = Math.abs(x) < width / 2 + coverWidth;
       if (volume.visible !== visible) {
         volume.box.style.visibility = visible ? 'visible' : 'hidden';
@@ -190,8 +214,11 @@
       const open = smooth(Math.max(0, 1 - abs));
       const y = -height * (open * .035 + volume.lift * .045);
       const z = height * .48 * open;
-      const yaw = closedYaw + (-86 + yawTilt - closedYaw) * open;
-      volume.box.style.transform = 'translate3d(' + x + 'px,' + y + 'px,' + z + 'px) rotateZ(' + (-3.7 * open) + 'deg) rotateX(' + (pitchTilt * open) + 'deg) rotateY(' + yaw + 'deg)';
+      // Place the centre at x in screen coordinates even when the selected object moves toward the viewer.
+      const worldX = x * (1 - z / perspective);
+      const viewAngle = -Math.atan2(x, perspective) * 180 / Math.PI;
+      const yaw = viewAngle + closedYaw + (-86 + yawTilt - closedYaw) * open;
+      volume.box.style.transform = 'translate3d(' + worldX + 'px,' + y + 'px,' + z + 'px) rotateZ(' + (-3.7 * open) + 'deg) rotateX(' + (pitchTilt * open) + 'deg) rotateY(' + yaw + 'deg)';
       if (r !== volume.r || force) {
         volume.box.style.zIndex = String(1000 - Math.round(abs * 6));
         volume.spine.style.setProperty('--shade', String(open * .38));
@@ -217,7 +244,7 @@
     fitGroup();
     const index = Math.round(position);
     const canTilt = pointer && hover === index && Math.abs(position - goal) < .3 && !drag?.moved && !reducedMotion.matches;
-    const coverCenter = centerX + xAt(index - position) + groupOffset;
+    const coverCenter = centerX + volumes[index].x;
     const desiredYaw = canTilt ? clamp((pointer.x - coverCenter) / (coverWidth / 2), -1, 1) * 4 : 0;
     const desiredPitch = canTilt ? clamp((centerY - pointer.y) / (height / 2), -1, 1) * 3 : 0;
     yawTilt += (desiredYaw - yawTilt) * rate(10);
@@ -247,18 +274,28 @@
       openCurrent();
     }
   });
+  function pageScrollsVertically() {
+    const scrolls = doc => {
+      const root = doc.scrollingElement;
+      return root && root.scrollHeight > root.clientHeight + 1;
+    };
+    if (scrolls(document)) return true;
+    try { return window.parent !== window && scrolls(window.parent.document); }
+    catch { return false; }
+  }
   shelf.addEventListener('wheel', event => {
-    if (books.length < 2 || event.ctrlKey || drag || !pitch) return;
+    if (books.length < 2 || event.ctrlKey || drag || !inputPitch) return;
+    if (!event.shiftKey && Math.abs(event.deltaY) >= Math.abs(event.deltaX) && pageScrollsVertically()) return;
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
     if ((delta < 0 && goal === 0) || (delta > 0 && goal === books.length - 1)) return;
     event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width : 1;
-    useGoal(goal + clamp(delta * unit / pitch * .55, -2, 2));
+    useGoal(goal + clamp(delta * unit / inputPitch * .55, -2, 2));
     wheelTimer = setTimeout(() => useGoal(Math.round(goal)), 155);
   }, {passive: false});
 
   shelf.addEventListener('pointerdown', event => {
-    if (books.length < 2 || !event.isPrimary || event.button !== 0 || !pitch || opener?.contains(event.target)) return;
+    if (books.length < 2 || !event.isPrimary || event.button !== 0 || !inputPitch || opener?.contains(event.target)) return;
     clearTimeout(wheelTimer);
     suppressClickUntil = 0;
     drag = {id: event.pointerId, origin: goal, startX: event.clientX, startY: event.clientY,
@@ -278,11 +315,11 @@
       hover = -1;
     }
     const elapsed = Math.max(1, event.timeStamp - drag.lastTime);
-    const speed = (drag.lastX - event.clientX) / (pitch * elapsed);
+    const speed = (drag.lastX - event.clientX) / (inputPitch * elapsed);
     drag.velocity += (speed - drag.velocity) * -Math.expm1(-elapsed / 36);
     drag.lastX = event.clientX;
     drag.lastTime = event.timeStamp;
-    useGoal(drag.origin - dx / pitch);
+    useGoal(drag.origin - dx / inputPitch);
   }
   document.addEventListener('pointermove', track, {passive: true});
   function release(event) {

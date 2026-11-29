@@ -66,7 +66,7 @@ export default function App() {
             <Route path="/" element={
               <iframe
                 className="personal-archive-frame"
-                title="FranSpace featured bookshelf"
+                title="FranSpace 首页精选内容"
                 data-featured-books={JSON.stringify(featuredBooks)}
                 src={`${import.meta.env.BASE_URL}personal-archive/index.html`}
               />
@@ -1015,7 +1015,7 @@ function useStoredSelection(key, defaults) {
 function buildShelfCatalogue() {
   const booksByPath = new Map();
   const defaultItemPaths = [];
-  function add(item, section, parentPath, meta) {
+  function add(item, section, parentPath, meta, actionLabel) {
     const to = `${parentPath}/${item.slug}`;
     booksByPath.set(to, {
       id: to,
@@ -1024,22 +1024,30 @@ function buildShelfCatalogue() {
       section,
       meta: meta || "",
       description: item.descZh || item.content?.summary || item.desc || "",
+      actionLabel,
       to,
     });
     if (item.featuredOnHome && !legacyNotePaths.has(to)) defaultItemPaths.push(to);
   }
 
-  for (const note of topLevelNotes) add(note, "Notes", "/notes", note.meta);
+  for (const note of topLevelNotes) {
+    add(note, "Notes", "/notes", note.meta, note.entries ? "查看系列目录" : "阅读笔记");
+  }
   for (const series of noteCollections) {
-    for (const chapter of series.entries) add(chapter, "Notes", series.to, chapter.meta);
+    for (const chapter of series.entries) add(chapter, "Notes", series.to, chapter.meta, "阅读笔记");
   }
-  for (const theme of siteData.research) add(theme, "Research", "/research", theme.meta);
+  for (const theme of siteData.research) add(theme, "Research", "/research", theme.meta, "查看研究");
   for (const project of siteData.projects) {
-    add(project, "Projects", "/projects", [project.stack, project.status].filter(Boolean).join(" · "));
+    const meta = [project.stack, project.status].filter(Boolean).join(" · ");
+    add(project, "Projects", "/projects", meta, "查看项目");
   }
-  for (const resource of siteData.resources) add(resource, "Resources", "/resources", resource.kind);
+  for (const resource of siteData.resources) {
+    const isTemplate = resource.kind === "Template" || resource.slug.endsWith("-template");
+    add(resource, "Resources", "/resources", resource.kind, isTemplate ? "查看模板" : "查看资源");
+  }
   for (const post of siteData.journal) {
-    add(post, "Journal", "/journal", [post.date, post.cat].filter(Boolean).join(" · "));
+    const meta = [post.date, post.cat].filter(Boolean).join(" · ");
+    add(post, "Journal", "/journal", meta, post.cat === "Writing" ? "阅读随笔" : "阅读日志");
   }
   return { booksByPath, defaultItemPaths };
 }

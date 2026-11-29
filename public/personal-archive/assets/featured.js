@@ -21,9 +21,6 @@
     window.featuredBooks = items;
     document.getElementById('featured-shelf').hidden = items.length === 0;
     document.getElementById('empty-home').hidden = items.length > 0;
-    document.getElementById('shelf-hint').textContent = items.length === 1
-      ? '点封面阅读' : '点书脊选书，点封面阅读';
-    document.getElementById('shelf-hint').hidden = items.length === 0;
     window.shelfApi?.replaceBooks(items);
   }
 

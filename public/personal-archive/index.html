@@ -15,47 +15,42 @@
 </head>
 <body>
   <main class="home">
+    <header class="intro">
+      <h1 lang="en"><span class="wordmark">FranSpace</span> <span class="dash">—</span> <span class="tagline">A quiet archive for <em>ideas, systems and work.</em></span></h1>
+      <p class="motto">为思想留白，为时间存档。</p>
+    </header>
     <div class="layout" id="featured-shelf" hidden>
-      <header class="intro">
-        <p class="eyebrow"><i aria-hidden="true"></i> Featured on Home</p>
-        <h1 lang="en">Selected <em>Works</em></h1>
-        <p class="motto">为思想留白，为时间存档。</p>
-      </header>
-      <section class="book-display" aria-label="首页精选书架">
+      <section class="book-display" aria-label="首页精选">
         <div class="shelf">
           <div class="ledge" aria-hidden="true"></div>
           <div class="stage"></div>
         </div>
+      </section>
+      <section class="book-info" aria-label="当前精选内容">
         <div class="shelf-tools">
-          <span class="position" aria-label="选中的书"><strong id="current-n"></strong><i aria-hidden="true">/</i><span id="book-total"></span></span>
-          <div class="steps" role="group" aria-label="翻动精选书架">
-            <button id="prev" type="button" aria-label="上一本"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M22 8H2m6.5-6.5L2 8l6.5 6.5"/></svg></button>
-            <button id="next" type="button" aria-label="下一本"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M2 8h20m-6.5-6.5L22 8l-6.5 6.5"/></svg></button>
+          <span class="position" role="group" aria-label="当前精选序号"><strong id="current-n"></strong><i aria-hidden="true">/</i><span id="book-total"></span></span>
+          <div class="steps" role="group" aria-label="切换精选内容">
+            <button id="prev" type="button" aria-label="上一项"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M22 8H2m6.5-6.5L2 8l6.5 6.5"/></svg></button>
+            <button id="next" type="button" aria-label="下一项"><svg viewBox="0 0 24 16" aria-hidden="true"><path d="M2 8h20m-6.5-6.5L22 8l-6.5 6.5"/></svg></button>
           </div>
         </div>
-      </section>
-      <section class="book-info" aria-label="当前精选作品">
         <div aria-live="polite" aria-atomic="true">
           <p class="meta" id="current-meta"></p>
           <h2 id="current-name"></h2>
           <p class="description" id="current-summary"></p>
         </div>
         <button class="read-button" id="open-volume" type="button">
-          <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 22" fill="none"><path d="M2 3.5C6 2 9 2.8 12 5c3-2.2 6-3 10-1.5v14c-4-1.5-7-.7-10 1.5-3-2.2-6-3-10-1.5zM12 5v14" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-          打开这本书
+          <span data-action-label>查看详情</span>
         </button>
       </section>
     </div>
     <section class="empty" id="empty-home" hidden>
-      <p class="eyebrow"><i aria-hidden="true"></i> Featured on Home</p>
-      <h1 lang="en">Selected <em>Works</em></h1>
-      <h2>书架上还没有精选作品</h2>
-      <p>打开任意一篇内容，点击「Add to Home Selection」，就能将它放上书架。</p>
+      <h2>暂无首页精选</h2>
+      <p>在内容详情页点击「Add to Home Selection」，即可将该条目加入首页精选。</p>
       <a id="empty-browse" href="../#/notes" target="_parent">浏览 Notes</a>
     </section>
     <footer>
       <a href="https://github.com/FranSpace/FranSpace.github.io" rel="noopener" target="_blank">© Frano · FranSpace</a>
-      <span id="shelf-hint">点书脊选书，点封面阅读</span>
       <nav aria-label="联系方式"><a href="https://github.com/FranSpace" rel="noopener" target="_blank">GitHub</a><a href="mailto:franspace2026@outlook.com">Email</a></nav>
     </footer>
   </main>
