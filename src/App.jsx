@@ -3,7 +3,6 @@ import "./styles.css";
 import { siteData } from "./siteData";
 import { latexNotes } from "./content/loadLatexNotes";
 import profileImage from "../Profile picture.png";
-import qrCodeImage from "../QRCode.jpg";
 import {
   Link,
   NavLink,
@@ -37,14 +36,6 @@ export default function App() {
 
   const appData = {
     ...siteData,
-    metrics: siteData.metrics.map((item) =>
-      item.label === "Notes"
-        ? {
-            ...item,
-            value: String(topLevelNotes.length).padStart(2, "0"),
-          }
-        : item,
-    ),
     noteCollections: noteCollections.map((note) => ({
       ...note,
       featuredOnHome: featuredNoteSlugs.includes(note.slug),
@@ -64,18 +55,27 @@ export default function App() {
     );
   };
 
+  if (location.pathname === "/") {
+    return (
+      <main>
+        <SiteEffects data={appData} />
+        <iframe
+          className="personal-archive-frame"
+          title="FranSpace personal archive"
+          data-archive-items={JSON.stringify(buildArchiveItems(appData))}
+          src={`${import.meta.env.BASE_URL}personal-archive/index.html`}
+        />
+      </main>
+    );
+  }
+
   return (
     <div className="site-shell">
       <BackgroundTexture />
       <Header profile={appData.profile} nav={appData.nav} />
       <SiteEffects data={appData} />
-      <main
-        className={`page-shell ${
-          location.pathname === "/" ? "page-shell--home" : "page-shell--wide"
-        }`}
-      >
+      <main className="page-shell page-shell--wide">
         <Routes>
-          <Route path="/" element={<HomePage data={appData} />} />
           <Route path="/about" element={<AboutPage data={appData} />} />
           <Route path="/notes" element={<NotesPage data={appData} />} />
           <Route
@@ -216,77 +216,6 @@ function Header({ profile, nav }) {
         </Link>
       </div>
     </header>
-  );
-}
-
-function HomePage({ data }) {
-  const { home, metrics, notes, profile } = data;
-  const featuredNotes = getFeaturedNotes(notes);
-
-  return (
-    <>
-      <section className="hero hero--two-column">
-        <div className="hero__main hero__main--left">
-          <div className="section-eyebrow">
-            <span>{profile.eyebrow}</span>
-            <span className="section-eyebrow__line" />
-          </div>
-
-          <h1 className="hero__title hero__title--wide">{profile.title}</h1>
-
-          <p className="hero__intro hero__intro--en">{profile.intro}</p>
-          <p className="hero__intro hero__intro--zh">{profile.introZh}</p>
-        </div>
-
-        <div className="hero__aside">
-          <div className="metrics-grid metrics-grid--hero">
-            {metrics.map((item) => (
-              <MetricCard key={item.label} item={item} />
-            ))}
-          </div>
-        </div>
-      </section>
-
-      <section className="section-block">
-        <SectionHeading
-          eyebrow="Overview"
-          title="Selected notes"
-          meta={`${featuredNotes.length} pinned topics`}
-        />
-        {featuredNotes.length > 0 ? (
-          <div className="card-grid card-grid--3">
-            {featuredNotes.map((card) => (
-              <NoteCard key={card.slug} card={card} />
-            ))}
-          </div>
-        ) : (
-          <div className="soft-card soft-card--empty">
-            <h3 className="card-title">No selected notes yet</h3>
-            <p className="card-desc">
-              Open any note detail page and use the featured button to pin it to
-              the homepage.
-            </p>
-          </div>
-        )}
-      </section>
-
-      <section className="section-block">
-        <SectionHeading
-          eyebrow="From the archive"
-          title="More paths to explore"
-          meta={`${home.spotlights.length} highlights`}
-        />
-        <div className="card-grid card-grid--3">
-          {home.spotlights.map((item) => (
-            <HomeSpotlightCard key={item.title} item={item} />
-          ))}
-        </div>
-      </section>
-
-      <section className="section-block section-block--last">
-        <HomeFooter footer={home.footer} />
-      </section>
-    </>
   );
 }
 
@@ -812,25 +741,6 @@ function NoteDirectory({ collection }) {
   );
 }
 
-function HomeSpotlightCard({ item }) {
-  return (
-    <Link to={item.to} className="soft-card-link">
-      <article className="soft-card soft-card--compact">
-        <div className="card-topline card-topline--wrap">
-          <div className={`accent-chip accent-chip--${item.accent || "blue"}`}>
-            {item.label}
-          </div>
-          <span className="card-meta">{item.meta}</span>
-        </div>
-        <h3 className="card-title">{item.title}</h3>
-        <p className="card-desc">{item.desc}</p>
-        <p className="card-desc card-desc--zh">{item.descZh}</p>
-        <div className="card-link">{item.cta || "Explore"}</div>
-      </article>
-    </Link>
-  );
-}
-
 function MarkdownContent({ markdown }) {
   const blocks = parseMarkdown(markdown);
 
@@ -920,207 +830,6 @@ function MetricCard({ item }) {
 
   return (
     card
-  );
-}
-
-function getFeaturedNotes(notes) {
-  return notes.filter((item) => item.featuredOnHome);
-}
-
-function HomeFooter({ footer }) {
-  return (
-    <section className="home-footer" aria-label="Personal links">
-      <div className="home-footer__hero">
-        <div className="home-footer__follow">
-          <div className="home-footer__label">{footer.followLabel}</div>
-          <div className="home-footer__socials">
-              {footer.links.map((item) =>
-                item.qrImage ? (
-                  <button
-                    key={item.label}
-                    type="button"
-                    className="home-footer__social home-footer__social--qr"
-                    aria-label={item.title || item.label}
-                  >
-                    <HomeFooterIcon icon={item.icon} />
-                    <span className="home-footer__social-popover home-footer__social-popover--qr">
-                      <img
-                        className="home-footer__qr-image"
-                        src={qrCodeImage}
-                        alt={item.title || item.label}
-                      />
-                    </span>
-                  </button>
-                ) : item.href ? (
-                  <a
-                    key={item.label}
-                    href={item.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="home-footer__social"
-                    aria-label={item.title || item.label}
-                  >
-                    <HomeFooterIcon icon={item.icon} />
-                    <span className="home-footer__social-popover">
-                      {item.title || item.label}
-                    </span>
-                  </a>
-                ) : (
-                  <div
-                    key={item.label}
-                    className="home-footer__social home-footer__social--disabled"
-                    aria-label={item.title || item.label}
-                  >
-                    <HomeFooterIcon icon={item.icon} />
-                    <span className="home-footer__social-popover">
-                      {item.fallbackLabel || item.title || item.label}
-                    </span>
-                  </div>
-                ),
-              )}
-          </div>
-        </div>
-        </div>
-
-        <div className="home-footer__bottom">
-        <div>{footer.copyright}</div>
-        <div>{footer.declaration}</div>
-      </div>
-    </section>
-  );
-}
-
-function HomeFooterIcon({ icon }) {
-  if (icon === "email") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        className="home-footer__icon"
-        aria-hidden="true"
-      >
-        <path
-          d="M4.5 7.2h15a1.8 1.8 0 0 1 1.8 1.8v6a1.8 1.8 0 0 1-1.8 1.8h-15A1.8 1.8 0 0 1 2.7 15V9a1.8 1.8 0 0 1 1.8-1.8Z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinejoin="round"
-        />
-        <path
-          d="m4.6 8.2 7.4 5.5 7.4-5.5"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
-    );
-  }
-
-  if (icon === "github") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        className="home-footer__icon"
-        aria-hidden="true"
-      >
-        <path
-          d="M12 3.2a8.8 8.8 0 0 0-2.78 17.15c.44.08.6-.19.6-.43v-1.5c-2.46.53-2.98-1.05-2.98-1.05-.4-1.03-.98-1.3-.98-1.3-.8-.55.06-.54.06-.54.89.06 1.36.92 1.36.92.78 1.35 2.06.96 2.57.73.08-.58.31-.96.56-1.18-1.97-.23-4.05-.98-4.05-4.38 0-.97.34-1.76.91-2.38-.09-.22-.39-1.13.09-2.35 0 0 .74-.24 2.42.91a8.4 8.4 0 0 1 4.4 0c1.68-1.15 2.42-.91 2.42-.91.48 1.22.18 2.13.09 2.35.57.62.91 1.41.91 2.38 0 3.41-2.08 4.15-4.06 4.37.32.28.6.82.6 1.66v2.45c0 .24.16.52.61.43A8.8 8.8 0 0 0 12 3.2Z"
-          fill="currentColor"
-        />
-      </svg>
-    );
-  }
-
-  if (icon === "repo") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        className="home-footer__icon"
-        aria-hidden="true"
-      >
-        <path
-          d="M6.5 5.5h8.2a2.8 2.8 0 0 1 2.8 2.8v9.2H9.3a2.8 2.8 0 0 0-2.8 2.8V8.3a2.8 2.8 0 0 1 2.8-2.8Z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M6.5 17.5h8.2a2.8 2.8 0 0 1 2.8 2.8H9.3a2.8 2.8 0 0 0-2.8-2.8Z"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M9.5 9.3h5.1M9.5 12.1h5.1"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-        />
-      </svg>
-    );
-  }
-
-  if (icon === "xiaohongshu") {
-    return (
-      <svg
-        viewBox="0 0 24 24"
-        className="home-footer__icon"
-        aria-hidden="true"
-      >
-        <rect
-          x="4.2"
-          y="5.5"
-          width="15.6"
-          height="13"
-          rx="3.4"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-        />
-        <text
-          x="12"
-          y="14"
-          textAnchor="middle"
-          fontSize="6.2"
-          fontWeight="700"
-          letterSpacing="0.08em"
-          fill="currentColor"
-        >
-          RED
-        </text>
-      </svg>
-    );
-  }
-
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      className="home-footer__icon"
-      aria-hidden="true"
-    >
-      <path
-        d="M10 6.2c-3.25 0-5.8 2.1-5.8 4.85 0 1.58.83 2.98 2.23 3.88l-.46 2.18 2.16-1.16c.58.12 1.2.18 1.87.18 3.24 0 5.8-2.1 5.8-4.9S13.24 6.2 10 6.2Z"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-      />
-      <path
-        d="M15.2 10.2c2.63.16 4.6 1.95 4.6 4.18 0 1.26-.63 2.4-1.72 3.15l.36 1.67-1.66-.9c-.45.1-.93.14-1.43.14-2.53 0-4.58-1.6-4.82-3.7"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-      <circle cx="8.3" cy="11" r="0.9" fill="currentColor" />
-      <circle cx="11.1" cy="11" r="0.9" fill="currentColor" />
-      <circle cx="13.9" cy="11" r="0.9" fill="currentColor" />
-    </svg>
   );
 }
 
@@ -1302,6 +1011,35 @@ function loadFeaturedNoteSlugs(notes) {
   } catch {
     return defaultFeatured;
   }
+}
+
+function buildArchiveItems(data) {
+  function entry(item, section, meta = item.meta) {
+    return {
+      title: item.title,
+      url: `/#/${section}/${encodeURIComponent(item.slug)}`,
+      meta: meta || "",
+      summary: item.descZh || item.content?.summary || item.desc || "",
+    };
+  }
+
+  const topics = data.notes.map((note) => entry(note, "notes"));
+  const chapters = data.noteCollections.flatMap((series) =>
+    series.entries.map((chapter) =>
+      entry(chapter, `notes/${encodeURIComponent(series.slug)}`),
+    ),
+  );
+  return {
+    notes: [...topics, ...chapters],
+    research: data.research.map((theme) => entry(theme, "research")),
+    projects: data.projects.map((project) =>
+      entry(project, "projects", [project.stack, project.status].filter(Boolean).join(" · ")),
+    ),
+    resource: data.resources.map((resource) => entry(resource, "resources", resource.kind)),
+    journal: data.journal.map((post) =>
+      entry(post, "journal", [post.date, post.cat].filter(Boolean).join(" · ")),
+    ),
+  };
 }
 
 function buildNoteCollections(collections, entries) {

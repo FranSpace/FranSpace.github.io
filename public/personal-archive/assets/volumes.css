@@ -1,0 +1,111 @@
+/* The book's board, printed paper and cloth. Geometry of .sp and .cv is set by the shelf. */
+.volume-surface {
+  position: absolute;
+  inset: 0;
+  display: block;
+  overflow: hidden;
+  border-radius: inherit;
+  background-color: var(--cloth);
+  background-image:
+    repeating-linear-gradient(86deg, rgba(255,245,220,.09) 0 .45px, transparent .65px 2.05px),
+    repeating-linear-gradient(2deg, rgba(18,20,16,.08) 0 .6px, transparent .8px 2.65px),
+    linear-gradient(125deg, rgba(255,245,211,.06), transparent 30%, rgba(4,8,5,.08) 74%, transparent);
+  box-shadow: inset 0 0 0 1px rgba(42,38,24,.24);
+  isolation: isolate;
+  pointer-events: none;
+}
+.volume-print {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: fill;
+  pointer-events: none;
+  -webkit-user-drag: none;
+  user-select: none;
+}
+.volume-surface::before, .volume-surface::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  border-radius: inherit;
+}
+.volume-surface::before {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='138' height='154' viewBox='0 0 138 154'%3E%3Cfilter id='t'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.69' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Cpath filter='url(%23t)' opacity='.58' d='M0 0h138v154H0z'/%3E%3C/svg%3E");
+  background-size: 112px 125px;
+  mix-blend-mode: soft-light;
+  opacity: .75;
+}
+.cv .volume-surface {
+  border-radius: 1.5% .9% 1% 1.3% / .75% .65% .75% .8%;
+}
+.cv .volume-surface::after {
+  background:
+    radial-gradient(ellipse 26% 3% at -2% 0, #d9c7a67d, transparent 87%),
+    radial-gradient(ellipse 6% 2.5% at 100% 100%, #dccfae9c, transparent 72%),
+    linear-gradient(90deg, #211e193d, #f5dec61e 1.3%, #211e1938 3.1%, #1b211e52 4.1%, #f5ead32e 4.7%, transparent 6.2%, transparent 98.7%, #ead6b537 99.4%, #29282166),
+    linear-gradient(0deg, #241f1b3d, transparent 1.3%, transparent 98.7%, #ead4ac40);
+  box-shadow:
+    inset 0 0 0 1px #23241b54,
+    inset 1px 1px 1px #e0c8a27a,
+    inset -1px -1px 1px #3934268a;
+}
+.sp .volume-surface {
+  border-radius: 5% 5% 3% 3% / .8% .7% .65% .65%;
+}
+.sp .volume-surface::after {
+  background:
+    radial-gradient(ellipse 46% 1% at 35% 0%, #e0d2b4b0, transparent 100%),
+    radial-gradient(ellipse 50% .8% at 32% 100%, #ccb3879e, transparent 100%),
+    linear-gradient(90deg, #14181185, #dccba43d 3%, #151a1326 8%, #ebd6ae27 19%, transparent 38%, #1515110a 67%, #17191433 86%, #19181163 94%, #d8c6a533 98%, #161b1463),
+    linear-gradient(0deg, #17170f77, transparent 1%, transparent 98.8%, #f4e2b36e);
+  box-shadow: inset 0 0 0 1px #1f211a54;
+}
+/* Two separate leaf faces are folded around the boards in local book space. */
+.face.volume-edges {
+  position: absolute;
+  display: block;
+  width: 0;
+  height: 0;
+  top: 0;
+  left: 0;
+  transform: none;
+  transform-style: preserve-3d;
+  overflow: visible;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+}
+.volume-edges::after { display: none; }
+.volume-head-edge, .volume-fore-edge {
+  box-sizing: border-box;
+  position: absolute;
+  display: block;
+  left: calc(var(--spine-w) * -.5);
+  width: var(--spine-w);
+  border-left: 2px solid var(--cloth);
+  border-right: 2px solid var(--cloth);
+  background-color: #d3c6a6;
+  background-image:
+    linear-gradient(0deg, #3c362631, transparent 14%, transparent 85%, #443b272e),
+    repeating-linear-gradient(90deg, #63594336 0 .5px, #f6eed564 .6px 1.2px, #e1d2ae26 1.3px 2px);
+  box-shadow: inset 0 0 0 1px #4d453432;
+  backface-visibility: hidden;
+}
+.volume-head-edge {
+  top: calc(var(--cover-w) * -.5);
+  height: var(--cover-w);
+  border-bottom: 2px solid var(--cloth);
+  transform: rotateX(90deg) translateZ(calc(var(--book-h) * .5 - 1px));
+}
+.volume-fore-edge {
+  top: calc(var(--book-h) * -.5);
+  height: var(--book-h);
+  border-top: 2px solid var(--cloth);
+  border-bottom: 2px solid var(--cloth);
+  transform: rotateY(180deg) translateZ(calc(var(--cover-w) * .5 - 1px));
+}
