@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./styles.css";
 import { siteData } from "./siteData";
 import { latexNotes } from "./content/loadLatexNotes";
@@ -15,109 +15,100 @@ import {
 
 const FEATURED_NOTES_STORAGE_KEY = "franspace-featured-notes";
 
+const FEATURED_ITEMS_STORAGE_KEY = "franspace-featured-items";
+const FEATURED_CHANGE_EVENT = "franspace:featured-change";
+const FeaturedControls = createContext(null);
+const transientSelections = new Map();
+const noteCollections = buildNoteCollections(siteData.noteCollections ?? [], latexNotes);
+const topLevelNotes = [...noteCollections, ...siteData.notes];
+const legacyNotePaths = new Map(topLevelNotes.map((note) => [`/notes/${note.slug}`, note.slug]));
+const defaultNoteSlugs = topLevelNotes.filter((note) => note.featuredOnHome).map((note) => note.slug);
+const { booksByPath, defaultItemPaths } = buildShelfCatalogue();
+
 export default function App() {
   const location = useLocation();
-  const noteCollections = buildNoteCollections(
-    siteData.noteCollections ?? [],
-    latexNotes,
-  );
-  const topLevelNotes = [...noteCollections, ...siteData.notes];
-  const [featuredNoteSlugs, setFeaturedNoteSlugs] = useState(() =>
-    loadFeaturedNoteSlugs(topLevelNotes),
-  );
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(
-      FEATURED_NOTES_STORAGE_KEY,
-      JSON.stringify(featuredNoteSlugs),
-    );
-  }, [featuredNoteSlugs]);
-
+  const isHome = location.pathname === "/";
+  const [featuredNoteSlugs, toggleNote] = useStoredSelection(FEATURED_NOTES_STORAGE_KEY, defaultNoteSlugs);
+  const [featuredItemPaths, toggleItem] = useStoredSelection(FEATURED_ITEMS_STORAGE_KEY, defaultItemPaths);
+  const featuredBooks = [
+    ...featuredNoteSlugs.map((slug) => booksByPath.get(`/notes/${slug}`)),
+    ...featuredItemPaths.filter((path) => !legacyNotePaths.has(path)).map((path) => booksByPath.get(path)),
+  ].filter(Boolean);
   const appData = {
     ...siteData,
-    noteCollections: noteCollections.map((note) => ({
-      ...note,
-      featuredOnHome: featuredNoteSlugs.includes(note.slug),
-    })),
     noteEntries: latexNotes,
+    noteCollections,
     notes: topLevelNotes.map((note) => ({
       ...note,
       featuredOnHome: featuredNoteSlugs.includes(note.slug),
     })),
   };
 
-  const toggleFeaturedNote = (slug) => {
-    setFeaturedNoteSlugs((current) =>
-      current.includes(slug)
-        ? current.filter((item) => item !== slug)
-        : [...current, slug],
-    );
-  };
-
-  if (location.pathname === "/") {
-    return (
-      <main>
-        <SiteEffects data={appData} />
-        <iframe
-          className="personal-archive-frame"
-          title="FranSpace personal archive"
-          data-archive-items={JSON.stringify(buildArchiveItems(appData))}
-          src={`${import.meta.env.BASE_URL}personal-archive/index.html`}
-        />
-      </main>
-    );
+  function controlsFor(path) {
+    const book = booksByPath.get(path);
+    if (!book) return null;
+    const legacySlug = legacyNotePaths.get(path);
+    return {
+      section: book.section,
+      active: legacySlug ? featuredNoteSlugs.includes(legacySlug) : featuredItemPaths.includes(path),
+      onToggle: () => legacySlug ? toggleNote(legacySlug) : toggleItem(path),
+    };
   }
 
   return (
-    <div className="site-shell">
-      <BackgroundTexture />
-      <Header profile={appData.profile} nav={appData.nav} />
-      <SiteEffects data={appData} />
-      <main className="page-shell page-shell--wide">
-        <Routes>
-          <Route path="/about" element={<AboutPage data={appData} />} />
-          <Route path="/notes" element={<NotesPage data={appData} />} />
-          <Route
-            path="/notes/:slug"
-            element={
-              <NoteDetailPage
-                data={appData}
-                onToggleFeatured={toggleFeaturedNote}
+    <FeaturedControls.Provider value={controlsFor}>
+      <div className={isHome ? "site-shell site-shell--archive" : "site-shell"}>
+        {!isHome && <BackgroundTexture />}
+        <Header profile={appData.profile} nav={appData.nav} />
+        <SiteEffects data={appData} />
+        <main className={isHome ? "archive-main" : "page-shell page-shell--wide"}>
+          <Routes>
+            <Route path="/" element={
+              <iframe
+                className="personal-archive-frame"
+                title="FranSpace featured bookshelf"
+                data-featured-books={JSON.stringify(featuredBooks)}
+                src={`${import.meta.env.BASE_URL}personal-archive/index.html`}
               />
-            }
-          />
-          <Route
-            path="/notes/:slug/:entrySlug"
-            element={<NoteEntryDetailPage data={appData} />}
-          />
-          <Route path="/research" element={<ResearchPage data={appData} />} />
-          <Route
-            path="/research/:slug"
-            element={<ResearchDetailPage data={appData} />}
-          />
-          <Route path="/projects" element={<ProjectsPage data={appData} />} />
-          <Route
-            path="/projects/:slug"
-            element={<ProjectDetailPage data={appData} />}
-          />
-          <Route
-            path="/resources"
-            element={<ResourcesPage data={appData} />}
-          />
-          <Route
-            path="/resources/:slug"
-            element={<ResourceDetailPage data={appData} />}
-          />
-          <Route path="/journal" element={<JournalPage data={appData} />} />
-          <Route
-            path="/journal/:slug"
-            element={<JournalDetailPage data={appData} />}
-          />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </main>
-    </div>
+            } />
+            <Route path="/about" element={<AboutPage data={appData} />} />
+            <Route path="/notes" element={<NotesPage data={appData} />} />
+            <Route
+              path="/notes/:slug"
+              element={<NoteDetailPage data={appData} />}
+            />
+            <Route
+              path="/notes/:slug/:entrySlug"
+              element={<NoteEntryDetailPage data={appData} />}
+            />
+            <Route path="/research" element={<ResearchPage data={appData} />} />
+            <Route
+              path="/research/:slug"
+              element={<ResearchDetailPage data={appData} />}
+            />
+            <Route path="/projects" element={<ProjectsPage data={appData} />} />
+            <Route
+              path="/projects/:slug"
+              element={<ProjectDetailPage data={appData} />}
+            />
+            <Route
+              path="/resources"
+              element={<ResourcesPage data={appData} />}
+            />
+            <Route
+              path="/resources/:slug"
+              element={<ResourceDetailPage data={appData} />}
+            />
+            <Route path="/journal" element={<JournalPage data={appData} />} />
+            <Route
+              path="/journal/:slug"
+              element={<JournalDetailPage data={appData} />}
+            />
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </main>
+      </div>
+    </FeaturedControls.Provider>
   );
 }
 
@@ -173,9 +164,7 @@ function Header({ profile, nav }) {
   }, [location.pathname, nav]);
 
   return (
-    <header
-      className={location.pathname === "/" ? "site-header" : "site-header site-header--inner"}
-    >
+    <header className="site-header site-header--inner">
       <div className="site-header__inner">
         <Link className="brand" to="/">
           <div className="brand__mark">
@@ -466,24 +455,8 @@ function JournalPage({ data }) {
   );
 }
 
-function NoteDetailPage({ data, onToggleFeatured }) {
-  const item = findBySlug(data.notes);
-
-  return (
-    <DetailPage
-      item={item}
-      backTo="/notes"
-      backLabel="Back to Notes"
-      featureToggle={
-        item
-          ? {
-              active: item.featuredOnHome,
-              onToggle: () => onToggleFeatured(item.slug),
-            }
-          : null
-      }
-    />
-  );
+function NoteDetailPage({ data }) {
+  return <DetailPage item={findBySlug(data.notes)} backTo="/notes" backLabel="Back to Notes" />;
 }
 
 function NoteEntryDetailPage({ data }) {
@@ -550,7 +523,9 @@ function findBySlug(items) {
   return items.find((item) => item.slug === slug);
 }
 
-function DetailPage({ item, backTo, backLabel, featureToggle, className = "" }) {
+function DetailPage({ item, backTo, backLabel, className = "" }) {
+  const controlsFor = useContext(FeaturedControls);
+  const featureToggle = item && controlsFor(`${backTo}/${item.slug}`);
   if (!item) return <Navigate to={backTo} replace />;
   const hasActions = Boolean(
     featureToggle || item.content?.pdfHref || item.entries?.length,
@@ -572,6 +547,7 @@ function DetailPage({ item, backTo, backLabel, featureToggle, className = "" }) 
                 <button
                   type="button"
                   className={`detail-page__feature-toggle ${featureToggle.active ? "is-active" : ""}`}
+                  aria-pressed={featureToggle.active}
                   onClick={featureToggle.onToggle}
                 >
                   {featureToggle.active
@@ -589,9 +565,11 @@ function DetailPage({ item, backTo, backLabel, featureToggle, className = "" }) 
                 Open PDF ↗
               </a>
             )}
-            <div className="detail-page__action-meta">
-              {item.entries?.length ? `${item.entries.length} Notes` : "1 Note"}
-            </div>
+            {featureToggle?.section === "Notes" && (
+              <div className="detail-page__action-meta">
+                {item.entries ? `${item.entries.length} Notes` : "1 Note"}
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -990,56 +968,80 @@ function resolveRouteMeta(pathname, data) {
   };
 }
 
-function loadFeaturedNoteSlugs(notes) {
-  const defaultFeatured = notes
-    .filter((item) => item.featuredOnHome)
-    .map((item) => item.slug);
+function subscribeToSelections(notify) {
+  window.addEventListener("storage", notify);
+  window.addEventListener(FEATURED_CHANGE_EVENT, notify);
+  return () => {
+    window.removeEventListener("storage", notify);
+    window.removeEventListener(FEATURED_CHANGE_EVENT, notify);
+  };
+}
 
-  if (typeof window === "undefined") {
-    return defaultFeatured;
-  }
-
+function readSelection(key) {
+  if (transientSelections.has(key)) return transientSelections.get(key);
   try {
-    const raw = window.localStorage.getItem(FEATURED_NOTES_STORAGE_KEY);
-    if (!raw) return defaultFeatured;
-
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return defaultFeatured;
-
-    const validSlugs = new Set(notes.map((item) => item.slug));
-    return parsed.filter((slug) => validSlugs.has(slug));
+    return window.localStorage.getItem(key);
   } catch {
-    return defaultFeatured;
+    return null;
   }
 }
 
-function buildArchiveItems(data) {
-  function entry(item, section, meta = item.meta) {
-    return {
+function parseSelection(raw, defaults) {
+  if (raw === null) return defaults;
+  try {
+    const ids = JSON.parse(raw);
+    return Array.isArray(ids) ? [...new Set(ids.filter((id) => typeof id === "string"))] : defaults;
+  } catch {
+    return defaults;
+  }
+}
+
+function useStoredSelection(key, defaults) {
+  const raw = useSyncExternalStore(subscribeToSelections, () => readSelection(key), () => null);
+  function toggle(id) {
+    const current = parseSelection(readSelection(key), defaults);
+    const next = JSON.stringify(current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+    try {
+      window.localStorage.setItem(key, next);
+      transientSelections.delete(key);
+    } catch {
+      transientSelections.set(key, next);
+    }
+    window.dispatchEvent(new Event(FEATURED_CHANGE_EVENT));
+  }
+  return [parseSelection(raw, defaults), toggle];
+}
+
+function buildShelfCatalogue() {
+  const booksByPath = new Map();
+  const defaultItemPaths = [];
+  function add(item, section, parentPath, meta) {
+    const to = `${parentPath}/${item.slug}`;
+    booksByPath.set(to, {
+      id: to,
+      slug: item.slug,
       title: item.title,
-      url: `/#/${section}/${encodeURIComponent(item.slug)}`,
+      section,
       meta: meta || "",
-      summary: item.descZh || item.content?.summary || item.desc || "",
-    };
+      description: item.descZh || item.content?.summary || item.desc || "",
+      to,
+    });
+    if (item.featuredOnHome && !legacyNotePaths.has(to)) defaultItemPaths.push(to);
   }
 
-  const topics = data.notes.map((note) => entry(note, "notes"));
-  const chapters = data.noteCollections.flatMap((series) =>
-    series.entries.map((chapter) =>
-      entry(chapter, `notes/${encodeURIComponent(series.slug)}`),
-    ),
-  );
-  return {
-    notes: [...topics, ...chapters],
-    research: data.research.map((theme) => entry(theme, "research")),
-    projects: data.projects.map((project) =>
-      entry(project, "projects", [project.stack, project.status].filter(Boolean).join(" · ")),
-    ),
-    resource: data.resources.map((resource) => entry(resource, "resources", resource.kind)),
-    journal: data.journal.map((post) =>
-      entry(post, "journal", [post.date, post.cat].filter(Boolean).join(" · ")),
-    ),
-  };
+  for (const note of topLevelNotes) add(note, "Notes", "/notes", note.meta);
+  for (const series of noteCollections) {
+    for (const chapter of series.entries) add(chapter, "Notes", series.to, chapter.meta);
+  }
+  for (const theme of siteData.research) add(theme, "Research", "/research", theme.meta);
+  for (const project of siteData.projects) {
+    add(project, "Projects", "/projects", [project.stack, project.status].filter(Boolean).join(" · "));
+  }
+  for (const resource of siteData.resources) add(resource, "Resources", "/resources", resource.kind);
+  for (const post of siteData.journal) {
+    add(post, "Journal", "/journal", [post.date, post.cat].filter(Boolean).join(" · "));
+  }
+  return { booksByPath, defaultItemPaths };
 }
 
 function buildNoteCollections(collections, entries) {

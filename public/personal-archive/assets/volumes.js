@@ -1,32 +1,110 @@
 (() => {
   'use strict';
   const bindings = {
-    notes:    { title: 'Notes',    serial: '01', roman: 'I',   cloth: '#52634d', ink: '#eee6c7', dark: '#28382b', accent: '#d8b87b' },
-    research: { title: 'Research', serial: '02', roman: 'II',  cloth: '#243f78', ink: '#f0e8cf', dark: '#192c4d', accent: '#c9af77' },
-    projects: { title: 'Projects', serial: '03', roman: 'III', cloth: '#ae4832', ink: '#f3e3bf', dark: '#582e26', accent: '#f0b789' },
-    resource: { title: 'Resources', serial: '04', roman: 'IV',  cloth: '#e1d8bc', ink: '#282c28', dark: '#353a34', accent: '#a13c30' },
-    journal:  { title: 'Journal',  serial: '05', roman: 'V',   cloth: '#b58a43', ink: '#272a22', dark: '#604c31', accent: '#f4dfac' }
+    notes:    { cloth: '#52634d', ink: '#eee6c7', dark: '#28382b', accent: '#d8b87b' },
+    research: { cloth: '#243f78', ink: '#f0e8cf', dark: '#192c4d', accent: '#c9af77' },
+    projects: { cloth: '#ae4832', ink: '#f3e3bf', dark: '#582e26', accent: '#f0b789' },
+    resource: { cloth: '#e1d8bc', ink: '#282c28', dark: '#353a34', accent: '#a13c30' },
+    journal:  { cloth: '#b58a43', ink: '#272a22', dark: '#604c31', accent: '#f4dfac' }
   };
   const WIDTH = 320;
   const HEIGHT = 470;
   const PAPER = '#e9e1c8';
   const INK = '#292e26';
-  const serif = 'Georgia,Times New Roman,serif';
+  const serif = 'Georgia, Songti SC, Noto Serif CJK SC, SimSun, serif';
   const mono = 'Courier New,monospace';
   const sans = 'Arial,Helvetica,sans-serif';
   const cache = new Map();
+  const illustrations = new Map();
+  const metrics = document.createElement('canvas').getContext('2d');
+  const segmenter = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('zh', {granularity:'word'}) : null;
+  const escapeXml = value => String(value).replace(/[^\u0009\u000a\u000d\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, '')
+    .replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'})[char]);
   const number = v => Number(v.toFixed(2));
   const path = (d, stroke, sw = 1, more = '') => '<path d="' + d + '" fill="none" stroke="' + stroke + '" stroke-width="' + sw + '" ' + more + '/>';
   const line = (x, y, x2, y2, stroke, sw = 1) => path('M' + number(x) + ' ' + number(y) + 'L' + number(x2) + ' ' + number(y2), stroke, sw);
   const box = (x,y,w,h,fill,stroke='none',sw=1) => '<rect x="' + x + '" y="' + y + '" width="' + w + '" height="' + h + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>';
-  const txt = (x,y,size,content,fill,opts='') => '<text x="' + x + '" y="' + y + '" font-size="' + size + '" fill="' + fill + '" ' + opts + '>' + content + '</text>';
+  const txt = (x,y,size,content,fill,opts='') => '<text x="' + x + '" y="' + y + '" font-size="' + size + '" fill="' + fill + '" ' + opts + '>' + escapeXml(content) + '</text>';
   const micro = (x,y,s,content,fill,opts='') => txt(x,y,s,content,fill,'font-family="' + mono + '" font-weight="700" letter-spacing=".75" ' + opts);
-  const title = (x,y,s,content,fill,opts='') => txt(x,y,s,content,fill,'font-family="' + serif + '" letter-spacing="-3" ' + opts);
   const svg = (w,h,inner) => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + ' ' + h + '" preserveAspectRatio="none">' + inner + '</svg>';
   const uri = source => 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(source);
   const circle = (x,y,r,fill,stroke='none',sw=.8) => '<circle cx="' + number(x) + '" cy="' + number(y) + '" r="' + r + '" fill="' + fill + '" stroke="' + stroke + '" stroke-width="' + sw + '"/>';
   const graph = points => points.map((p,i) => (i ? 'L' : 'M') + number(p[0]) + ' ' + number(p[1])).join('');
   const plate = content => '<g font-family="' + sans + '">' + content + '</g>';
+  function fittedText(value, x, y, width, height, maxSize, ink, family = serif) {
+    if (!value) return '';
+    const tokens = segmenter
+      ? Array.from(segmenter.segment(value), part => part.segment)
+      : value.match(/\s+|[\p{Script=Han}\p{Script=Kana}\p{Script=Hiragana}]|[^\s\p{Script=Han}\p{Script=Kana}\p{Script=Hiragana}]+/gu);
+    metrics.font = '100px ' + family;
+    const lengths = new Map();
+    function ems(text) {
+      if (!lengths.has(text)) lengths.set(text, metrics.measureText(text).width / 100);
+      return lengths.get(text);
+    }
+    function wrap(size) {
+      const lines = [];
+      let line = '';
+      for (const token of tokens) {
+        const candidate = line + token;
+        if (line.trim() && ems(candidate.trim()) * size > width) {
+          lines.push(line.trim());
+          line = '';
+        }
+        line += token;
+      }
+      if (line.trim()) lines.push(line.trim());
+      return lines;
+    }
+    // Measure the actual Latin and CJK fallback faces. Try whole words first, then
+    // compress an individual unbroken identifier only if it sets the size limit.
+    const longestWord = tokens.reduce((longest, token) => Math.max(longest, ems(token)), 1);
+    const upper = Math.min(maxSize, width / Math.min(longestWord, 15));
+    function largestFit(maxLines = Infinity) {
+      let low = 0, high = upper;
+      for (let i = 0; i < 12; i++) {
+        const size = (low + high) / 2;
+        const count = wrap(size).length;
+        if (count <= maxLines && count * size * 1.18 <= height) low = size;
+        else high = size;
+      }
+      return Math.floor(low * 100) / 100;
+    }
+    let size = largestFit();
+    let lines = wrap(size);
+    if (lines.length > 1 && ems(lines.at(-1)) * size < width * .52) {
+      const compact = largestFit(lines.length - 1);
+      if (compact >= size * .82) {
+        size = compact;
+        lines = wrap(size);
+      }
+    }
+    const fromTo = lines.length === 2 && value.match(/^(从.+?到)(.+)$/u);
+    if (fromTo) {
+      const phrases = fromTo.slice(1);
+      const phraseSize = Math.min(size, width / Math.max(...phrases.map(ems)));
+      if (phraseSize >= size * .92) {
+        size = Math.floor(phraseSize * 100) / 100;
+        lines = phrases;
+      }
+    }
+    const leading = size * 1.18;
+    const baseline = y + (height - lines.length * leading) / 2 + size * .94;
+    return '<g aria-label="' + escapeXml(value) + '">' + lines.map((line, i) =>
+      txt(x, number(baseline + leading * i), size, line, ink, 'font-family="' + family +
+        '" textLength="' + number(Math.min(width, ems(line) * size)) + '" lengthAdjust="spacingAndGlyphs"')
+    ).join('') + '</g>';
+  }
+  function sectionLabel(x, y, width, book) {
+    return fittedText(book.section.toUpperCase(), x, y, width, 15, 10.5, book.ink, mono);
+  }
+  function footer(x, y, right, book) {
+    return imprint(x, y, book.ink) + fittedText(book.meta, right - 113, y - 1, 113, 14, 10, book.ink, mono);
+  }
+  function illustration(key, draw) {
+    if (!illustrations.has(key)) illustrations.set(key, draw());
+    return illustrations.get(key);
+  }
   function lattice(x,y,w,h,step,ink,weight=.35) {
     let d = '';
     for (let a = x; a <= x+w; a += step) d += 'M' + a + ' ' + y + 'v' + h;
@@ -73,13 +151,13 @@
   }
   function notes(b) {
     return plate(box(19,19,282,432,'none','#c9c49f',.7) + box(23,23,274,424,'none','#b0af8d',.45)
-      + micro(36,48,8,'FRANSPACE  /  PERSONAL ARCHIVE',b.ink) + line(36,58,284,58,b.ink,.6)
-      + title(34,129,78,b.title,b.ink) + micro(38,155,10,'FIELD &amp; STUDY NOTES',b.ink)
+      + sectionLabel(36,34,242,b) + line(36,58,284,58,b.ink,.6)
+      + fittedText(b.title,35,66,248,110,63,b.ink)
       + box(34,189,252,182,'#2f3c2a') + box(33,187,252,182,PAPER)
-      + '<g transform="translate(37 192)">' + cartography() + '</g>'
+      + '<g transform="translate(37 192)">' + illustration('contours', cartography) + '</g>'
       + line(38,344,280,344,'#666c56',.7) + micro(40,358,6.4,'TOPOGRAPHICAL STUDY',INK)
       + micro(279,358,6.4,'FIG. I',INK,'text-anchor="end"')
-      + imprint(37,411,b.ink) + micro(282,422,8,'VOL. '+b.roman,b.ink,'text-anchor="end"'));
+      + footer(37,411,282,b));
   }
   function wave() {
     const proj=(u,v)=>{
@@ -101,12 +179,12 @@
       + micro(14,147,6,'Y','#e0d5b5') + micro(16,101,6,'Z','#e0d5b5');
   }
   function research(b) {
-    return plate(micro(33,38,8.4,'FRANSPACE RESEARCH ARCHIVE',b.ink) + line(32,50,289,50,b.accent,.75)
-      + title(29,115,65,b.title,b.ink) + micro(33,142,9,'STUDIES  /  WORKING PAPERS',b.ink)
-      + '<g transform="translate(11 158)">' + wave() + '</g>'
+    return plate(sectionLabel(33,26,246,b) + line(32,50,289,50,b.accent,.75)
+      + fittedText(b.title,31,68,258,120,66,b.ink)
+      + '<g transform="translate(11 158)">' + illustration('wave', wave) + '</g>'
       + line(34,369,285,369,b.accent,.7)
       + micro(34,385,7,'PLATE II',b.ink) + micro(286,385,7,'MODAL SURFACE',b.ink,'text-anchor="end"')
-      + imprint(33,424,b.accent) + micro(287,435,8,'VOL. '+b.roman,b.accent,'text-anchor="end"'));
+      + footer(33,424,287,b));
   }
   function truss() {
     const ink='#542f24', light='#e9cca2', legs='#955944';
@@ -139,17 +217,16 @@
       + box(98,125,36,9,light) + micro(116,132,6.2,'SPAN L',ink,'text-anchor="middle"');
   }
   function projects(b) {
-    return plate(box(22,21,275,39,'none',b.ink,.8) + micro(34,44,9,'FRANSPACE   /   WORKS',b.ink)
-      + micro(284,44,8,'III',b.ink,'text-anchor="end"')
-      + title(23,130,70,b.title,b.ink)
+    return plate(box(22,21,275,39,'none',b.ink,.8) + sectionLabel(34,33,248,b)
+      + fittedText(b.title,26,65,268,93,68,b.ink)
       + box(23,167,274,195,'#783a2e') + box(22,165,274,195,'#e9cca2')
       + box(28,171,262,183,'none','#926e51',.7)
       + micro(37,188,7,'STRUCTURAL STUDY','#542f24')
-      + '<g transform="translate(40 197)">' + truss() + '</g>'
+      + '<g transform="translate(40 197)">' + illustration('bridge', truss) + '</g>'
       + line(37,341,282,341,'#875e46',.6)
       + micro(37,350,5.5,'THROUGH TRUSS  /  ELEVATION','#542f24')
       + line(24,397,296,397,b.ink,.7)
-      + imprint(26,422,b.ink)+micro(294,432,8,'PROJECT FILES',b.ink,'text-anchor="end"'));
+      + footer(26,422,294,b));
   }
   function profiles() {
     const d=[
@@ -171,12 +248,12 @@
   }
   function resource(b) {
     return plate(box(0,0,40,470,b.dark)+box(40,0,1,470,'#797866')
-      + micro(56,44,8,'FRANSPACE  /  ARCHIVE',b.ink)+line(56,54,290,54,b.ink,.85)
-      + title(52,117,54,b.title,b.ink)+micro(56,143,8.8,'THE REFERENCE COLLECTION',b.ink)
+      + sectionLabel(56,30,232,b)+line(56,54,290,54,b.ink,.85)
+      + fittedText(b.title,54,65,238,115,56,b.ink)
       + '<g transform="translate(56 191)">'+box(0,0,214,151,'none',b.ink,1)
       +line(71,0,71,151,b.ink,.6)+line(142,0,142,151,b.ink,.6)+line(0,75.5,214,75.5,b.ink,.6)
-      +profiles()+'</g>' + micro(56,360,6.8,'A TABLE OF SECTIONS',b.ink)
-      + box(56,388,234,1.4,b.accent)+imprint(55,421,b.ink)+micro(289,432,8,'VOL. '+b.roman,b.ink,'text-anchor="end"'));
+      +illustration('profiles', profiles)+'</g>' + micro(56,360,6.8,'A TABLE OF SECTIONS',b.ink)
+      + box(56,388,234,1.4,b.accent)+footer(55,421,289,b));
   }
   function landscape() {
     const w=248,h=122, shades=['#afaa81','#8d9571','#64765b','#435642','#344537'];
@@ -196,46 +273,45 @@
   }
   function journal(b) {
     return plate(box(20,20,280,430,'none','#775f3e',.8)
-      +micro(36,48,8.3,'FRANSPACE  /  PERSONAL ARCHIVE',b.ink)
+      +sectionLabel(36,35,246,b)
       +line(36,61,284,61,b.ink,.75)
-      +title(35,133,71,b.title,b.ink,'font-style="italic"')
-      +micro(38,157,9,'DAYS &amp; OBSERVATIONS',b.ink)
+      +fittedText(b.title,36,70,247,110,61,b.ink)
       +box(32,193,256,170,'#7c663d')+box(31,191,256,170,'#e7d8aa')
-      +'<g transform="translate(35 195)">'+landscape()+'</g>'
+      +'<g transform="translate(35 195)">'+illustration('landscape', landscape)+'</g>'
       +line(39,334,278,334,'#716b50',.65)
       +micro(40,348,6.7,'LANDSCAPE STUDY',b.ink)+micro(277,348,6.7,'PL. V',b.ink,'text-anchor="end"')
-      +imprint(37,412,b.ink)+micro(283,423,8,'VOL. '+b.roman,b.ink,'text-anchor="end"'));
+      +footer(37,412,283,b));
   }
   const covers={notes,research,projects,resource,journal};
   function spine(id,b) {
     const w=65, fg=b.ink, dark=b.dark;
     const stamp = (y,fill,ink,h=32) => box(7,y,w-14,h,fill) + box(9,y+2,w-18,h-4,'none',ink,.5)
       + micro(w/2,y+h/2+3,10,b.serial,ink,'text-anchor="middle"');
-    const spineTitle=(y,fill,size,weight='400',italic='normal')=>'<g transform="translate(41 '+y+') rotate(-90)">'+
-      txt(0,0,size,b.title,fill,'font-family="'+serif+'" font-weight="'+weight+'" font-style="'+italic+'" letter-spacing="-1.3"')+'</g>';
+    const spineTitle=(y,fill,size)=>'<g transform="translate(0 '+y+') rotate(-90)">'+
+      fittedText(b.title,0,8,y-84,49,size,fill)+'</g>';
     const sign=(ink,y)=>micro(32,y,8,'FRAN',ink,'text-anchor="middle"')+micro(32,y+10,8,'SPACE',ink,'text-anchor="middle"');
     const bars=(y,col)=>line(7,y,58,y,col,.7)+line(7,y+3,58,y+3,col,.45);
     let content='';
-    if(id==='notes') content = stamp(22,PAPER,dark,36)+bars(78,b.accent)+spineTitle(306,fg,43)
+    if(id==='notes') content = stamp(22,PAPER,dark,36)+bars(78,b.accent)+spineTitle(367,fg,43)
       +bars(385,b.accent)+sign(fg,416)+bars(448,b.accent);
-    if(id==='research') content = bars(19,b.accent)+micro(32,50,12,b.roman,b.accent,'text-anchor="middle"')+bars(69,b.accent)
-      +spineTitle(341,fg,40)+box(0,370,w,96,'#192f5d')+bars(376,b.accent)+sign(fg,408)
-      +micro(32,449,7.5,'ARCHIVE',b.accent,'text-anchor="middle"');
-    if(id==='projects') content = box(0,18,w,56,'#e3c9a5')+bars(25,dark)+micro(32,52,15,b.roman,dark,'text-anchor="middle"')
-      +bars(66,dark)+spineTitle(337,fg,42)+bars(378,fg)+sign(fg,411)+bars(448,fg);
+    if(id==='research') content = bars(19,b.accent)+micro(32,50,12,b.serial,b.accent,'text-anchor="middle"')+bars(69,b.accent)
+      +spineTitle(355,fg,40)+box(0,370,w,96,'#192f5d')+bars(376,b.accent)+sign(fg,408)
+      +fittedText(b.section.toUpperCase(),7,439,51,13,8,b.accent,mono);
+    if(id==='projects') content = box(0,18,w,56,'#e3c9a5')+bars(25,dark)+micro(32,52,15,b.serial,dark,'text-anchor="middle"')
+      +bars(66,dark)+spineTitle(360,fg,42)+bars(378,fg)+sign(fg,411)+bars(448,fg);
     if(id==='resource') content = box(0,0,w,470,b.dark)+box(4,25,w-8,320,PAPER)
       +box(7,29,w-14,312,'none',b.ink,.6)+micro(32,56,10,b.serial,b.ink,'text-anchor="middle"')
-      +line(14,67,51,67,b.ink,.65)+spineTitle(299,b.ink,39)+bars(365,'#c5b995')
+      +line(14,67,51,67,b.ink,.65)+spineTitle(325,b.ink,39)+bars(365,'#c5b995')
       +sign(PAPER,411)+bars(448,'#c5b995');
-    if(id==='journal') content = bars(24,dark)+micro(32,54,13,b.roman,dark,'text-anchor="middle"')+bars(73,dark)
-      +spineTitle(325,b.ink,43,'400','italic')+stamp(369,'#decca3',dark,27)+sign(b.ink,430);
+    if(id==='journal') content = bars(24,dark)+micro(32,54,13,b.serial,dark,'text-anchor="middle"')+bars(73,dark)
+      +spineTitle(354,b.ink,43)+bars(376,dark)+sign(b.ink,422);
     return svg(w,HEIGHT,content);
   }
-  function art(id) {
-    if(cache.has(id)) return cache.get(id);
-    const b=bindings[id];
+  function art(id,b) {
+    const key=JSON.stringify([id,b.serial,b.title,b.section,b.meta]);
+    if(cache.has(key)) return cache.get(key);
     const result={spine:uri(spine(id,b)),cover:uri(svg(WIDTH,HEIGHT,covers[id](b)))};
-    cache.set(id,result);
+    cache.set(key,result);
     return result;
   }
   function makeFace(side,id,b,source) {
@@ -254,10 +330,23 @@
     face.append(surface);
     return face;
   }
+  function bindingFor(item) {
+    const slug=String(item.slug || item.id || item.to || item.title).toLowerCase();
+    if (/pinn|phase-field|modal|wave/.test(slug)) return 'research';
+    if (/strain|continuum|contour/.test(slug)) return 'notes';
+    if (/hyperelastic|material|constitutive|tensor/.test(slug)) return 'resource';
+    if (/numerical|verification|workbench/.test(slug)) return 'projects';
+    if (/journal/i.test(item.section)) return 'journal';
+    let hash=0;
+    for (const char of slug) hash=(Math.imul(hash,31)+char.codePointAt(0))>>>0;
+    const choices=Object.keys(bindings);
+    return choices[hash % choices.length];
+  }
   window.createVolumeFaces=function(item,index){
-    const ids=Object.keys(bindings);
-    const id=Object.hasOwn(bindings,item.id)?item.id:ids[(index%ids.length+ids.length)%ids.length];
-    const b=bindings[id], graphics=art(id);
+    const id=bindingFor(item);
+    const b={...bindings[id], title:String(item.title || '').trim(), section:String(item.section || '').trim(),
+      meta:String(item.meta || '').trim(), serial:String(index+1).padStart(2,'0')};
+    const graphics=art(id,b);
     const edge=document.createElement('span');
     edge.className='face edge volume-edges';
     edge.setAttribute('aria-hidden','true');

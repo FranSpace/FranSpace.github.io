@@ -50,14 +50,6 @@ a {
   -webkit-tap-highlight-color: transparent;
 }
 
-.personal-archive-frame {
-  display: block;
-  width: 100%;
-  height: 100vh;
-  height: 100dvh;
-  border: 0;
-}
-
 .site-shell {
   min-height: 100vh;
   position: relative;
@@ -1672,4 +1664,56 @@ a {
 .note-directory__card-link {
   margin-top: 2px;
   font-size: 0.88rem;
+}
+
+.site-shell--archive {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  background: #efede6;
+  overflow: hidden;
+}
+
+.site-shell--archive .site-header {
+  background: #efede6;
+  border-color: rgba(35, 33, 28, .26);
+}
+
+.archive-main {
+  min-width: 0;
+  min-height: 0;
+}
+
+.personal-archive-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+@media (min-width: 541px) and (max-width: 980px) {
+  .site-shell--archive .site-header__inner {
+    padding-block: 6px;
+  }
+}
+
+@media (max-width: 540px) {
+  .site-shell--archive .site-header__inner {
+    width: calc(100% - 24px);
+    padding-block: 6px;
+    row-gap: 4px;
+  }
+
+  .site-shell--archive .top-nav {
+    grid-template-columns: repeat(6, auto);
+    gap: 0;
+  }
+
+  .site-shell--archive .top-nav__item {
+    min-height: 32px;
+    padding: 0 3px;
+    font-size: clamp(.67rem, 2.9vw, .82rem);
+  }
 }

@@ -1,20 +1,18 @@
 (() => {
   'use strict';
 
-  const collections = window.archiveCollections;
   const shelf = document.querySelector('.shelf');
   const stage = shelf.querySelector('.stage');
   const opener = document.getElementById('open-volume');
-  const tabs = Array.from(document.querySelectorAll('.collection-tab[data-id]'));
-  const labels = ['n', 'name', 'zh', 'summary'].map(key => document.getElementById('current-' + key));
-  const count = collections.length;
+  const previousButton = document.getElementById('prev');
+  const nextButton = document.getElementById('next');
+  const total = document.getElementById('book-total');
+  const labels = ['n', 'name', 'meta', 'summary'].map(key => document.getElementById('current-' + key));
+  const selectionKey = 'franspace-shelf-current';
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-  const wrap = (v, n) => ((v % n) + n) % n;
-  const wrapDistance = (v, n) => wrap(v + n / 2, n) - n / 2;
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const smooth = v => v * v * (3 - 2 * v);
-  const hasModal = () => Boolean(document.querySelector('dialog[open]'));
-  const volumes = [];
+  let books = [], volumes = [];
   const probe = document.createElement('span');
   probe.setAttribute('aria-hidden', 'true');
   probe.style.cssText = 'position:absolute;width:0;height:var(--book-h);visibility:hidden;pointer-events:none';
@@ -22,11 +20,26 @@
 
   let width = 0, height = 0, spineWidth = 0, coverWidth = 0, pitch = 0;
   let centerX = 0, centerY = 0;
-  let position = Math.max(0, collections.findIndex(item => item.id === 'notes'));
+  let position = 0;
   let goal = position, previousIndex = -1;
   let drag = null, suppressClickUntil = 0, wheelTimer = 0;
   let hover = -1, pointer = null, pitchTilt = 0, yawTilt = 0;
   let frameId = 0, lastFrame = 0, needsLayout = true;
+  let closedYaw = 0, closedWidth = 0, groupOffset = 0;
+  let savedId = null;
+  try { savedId = sessionStorage.getItem(selectionKey); } catch { /* Storage is optional. */ }
+
+  function remember(book) {
+    if (!book || book.id === savedId) return;
+    savedId = book.id;
+    try { sessionStorage.setItem(selectionKey, savedId); } catch { /* Browsing still works without storage. */ }
+  }
+
+  function updateControls() {
+    previousButton.disabled = Math.round(goal) <= 0;
+    nextButton.disabled = Math.round(goal) >= books.length - 1;
+    if (opener) opener.disabled = !books.length;
+  }
 
   function schedule() {
     if (!frameId) frameId = requestAnimationFrame(render);
@@ -34,60 +47,55 @@
 
   function useGoal(value) {
     clearTimeout(wheelTimer);
-    goal = value;
+    goal = clamp(value, 0, Math.max(0, books.length - 1));
+    updateControls();
     schedule();
   }
 
   function step(dir) {
-    if (dir) useGoal(Math.round(goal) + Math.sign(dir));
+    if (dir && books.length > 1) useGoal(Math.round(goal) + Math.sign(dir));
   }
 
   function goTo(index, instant = false) {
-    if (!Number.isInteger(index) || index < 0 || index >= count) return;
-    useGoal(Math.round(position + wrapDistance(index - position, count)));
-    if (instant || hasModal()) {
+    if (!Number.isInteger(index) || index < 0 || index >= books.length) return;
+    useGoal(index);
+    if (instant) {
       position = goal;
       updateCaption(0);
+      fitGroup();
       drawBooks(1, true);
+      remember(books[index]);
     }
   }
 
-  function selectedVolume() {
-    return volumes[wrap(Math.round(position), volumes.length)];
-  }
-
-  function openCurrent(trigger) {
-    if (hasModal()) return;
-    const index = wrap(Math.round(position), count);
+  function openCurrent() {
+    if (!books.length) return;
+    const index = Math.round(position);
     goTo(index, true);
-    window.openCollection(index, trigger || opener);
+    window.openFeaturedBook(books[index]);
   }
 
-  function createVolume(slot) {
-    const index = slot % count;
-    const item = collections[index];
+  function createVolume(item, index) {
     const box = document.createElement('button');
     box.type = 'button';
     box.className = 'volume tape';
     box.dataset.id = item.id;
     box.tabIndex = -1;
-    box.setAttribute('aria-label', item.zh + ' · ' + item.title);
+    box.setAttribute('aria-label', item.title);
     const {spine, cover, edge} = window.createVolumeFaces(item, index);
     const faces = edge ? [spine, cover, edge] : [spine, cover];
     faces.forEach(face => face.setAttribute('aria-hidden', 'true'));
     box.append(...faces);
-    stage.append(box);
     box.addEventListener('pointerenter', event => {
-      if (event.pointerType !== 'touch') { hover = slot; schedule(); }
+      if (event.pointerType !== 'touch') { hover = index; schedule(); }
     });
     box.addEventListener('pointerleave', () => {
-      if (hover === slot) { hover = -1; schedule(); }
+      if (hover === index) { hover = -1; schedule(); }
     });
     box.addEventListener('click', event => {
-      if (hasModal() || (event.detail && performance.now() < suppressClickUntil)) return;
-      const r = wrapDistance(slot - position, volumes.length);
-      if (Math.abs(r) < 0.5) openCurrent(box);
-      else useGoal(Math.round(position + r));
+      if (event.detail && performance.now() < suppressClickUntil) return;
+      if (Math.round(position) === index) openCurrent();
+      else goTo(index);
     });
     return {box, cover, spine, lift: 0, selected: null, visible: null, r: NaN};
   }
@@ -101,19 +109,39 @@
     centerY = rect.top + rect.height / 2;
     spineWidth = height * 0.19;
     coverWidth = height * 0.68;
-    pitch = spineWidth + height * 0.028;
+    const availablePitch = (width * .91 - coverWidth) / Math.max(1, books.length - 1);
+    pitch = clamp(availablePitch, height * .235, height * .48);
+    // A roomy display shows a sliver of each closed cover. Narrow shelves stand the books upright.
+    closedYaw = -clamp((pitch / height - .2) * 53, 2, 15);
+    const radians = -closedYaw * Math.PI / 180;
+    closedWidth = spineWidth * Math.cos(radians) + coverWidth * Math.sin(radians);
     shelf.style.setProperty('--spine-w', spineWidth + 'px');
     shelf.style.setProperty('--cover-w', coverWidth + 'px');
-    // Keep all wrapping behind the viewport, even on an ultrawide display.
-    const groups = Math.max(3, Math.ceil((width + 2 * coverWidth) / (pitch * count)));
-    while (volumes.length < groups * count) volumes.push(createVolume(volumes.length));
+  }
+
+  function xAt(r) {
+    const bend = Math.abs(r) < 1 ? (r + Math.sin(Math.PI * r) / Math.PI) / 2 : Math.sign(r) / 2;
+    return r * pitch + (coverWidth - closedWidth + height * .04) * bend;
+  }
+
+  function faceWidth(r) {
+    return closedWidth + (coverWidth - closedWidth) * smooth(Math.max(0, 1 - Math.abs(r)));
+  }
+
+  function fitGroup() {
+    const first = -position, last = books.length - 1 - position;
+    const leftEdge = xAt(first) - faceWidth(first) / 2;
+    const rightEdge = xAt(last) + faceWidth(last) / 2;
+    // Centre a small collection as a whole. Scroll a longer one only as far as keeps its open book in view.
+    const maxShift = Math.max(0, width / 2 - coverWidth * .62 - 12);
+    groupOffset = clamp(-(leftEdge + rightEdge) / 2, -maxShift, maxShift);
   }
 
   function updateCaption(direction) {
-    const index = wrap(Math.round(position), count);
+    const index = Math.round(position);
     if (index === previousIndex) return;
-    const item = collections[index];
-    const values = [String(index + 1).padStart(2, '0'), item.title, item.zh, item.description];
+    const item = books[index];
+    const values = [String(index + 1).padStart(2, '0'), item.title, [item.section, item.meta].filter(Boolean).join(' / '), item.description];
     const animate = previousIndex >= 0 && direction !== 0 && !reducedMotion.matches;
     labels.forEach((label, i) => {
       if (!label) return;
@@ -127,31 +155,25 @@
         });
       }
     });
-    tabs.forEach(tab => {
-      const selected = tab.dataset.id === item.id;
-      tab.classList.toggle('active', selected);
-      tab.setAttribute('aria-pressed', String(selected));
-    });
-    if (opener) opener.setAttribute('aria-label', '打开栏目 · ' + item.zh);
+    if (opener) opener.setAttribute('aria-label', '打开 · ' + item.title);
     previousIndex = index;
   }
 
   function drawBooks(liftRate, force) {
-    const selected = wrap(Math.round(position), volumes.length);
+    const selected = Math.round(position);
     let moving = false;
     for (let slot = 0; slot < volumes.length; slot++) {
       const volume = volumes[slot];
-      const r = wrapDistance(slot - position, volumes.length);
+      const r = slot - position;
       const abs = Math.abs(r);
       const selectedNow = slot === selected;
       if (volume.selected !== selectedNow) {
         volume.selected = selectedNow;
         volume.box.tabIndex = selectedNow ? 0 : -1;
         volume.box.classList.toggle('active', selectedNow);
-        volume.box.setAttribute('aria-hidden', String(!selectedNow));
+        volume.box.setAttribute('aria-pressed', String(selectedNow));
       }
-      const bend = abs < 1 ? (r + Math.sin(Math.PI * r) / Math.PI) / 2 : Math.sign(r) / 2;
-      const x = r * pitch + (coverWidth - spineWidth + height * .072) * bend;
+      const x = xAt(r) + groupOffset;
       const visible = Math.abs(x) < width / 2 + coverWidth;
       if (volume.visible !== visible) {
         volume.box.style.visibility = visible ? 'visible' : 'hidden';
@@ -168,7 +190,8 @@
       const open = smooth(Math.max(0, 1 - abs));
       const y = -height * (open * .035 + volume.lift * .045);
       const z = height * .48 * open;
-      volume.box.style.transform = 'translate3d(' + x + 'px,' + y + 'px,' + z + 'px) rotateZ(' + (-3.7 * open) + 'deg) rotateX(' + (pitchTilt * open) + 'deg) rotateY(' + ((-86 + yawTilt) * open) + 'deg)';
+      const yaw = closedYaw + (-86 + yawTilt - closedYaw) * open;
+      volume.box.style.transform = 'translate3d(' + x + 'px,' + y + 'px,' + z + 'px) rotateZ(' + (-3.7 * open) + 'deg) rotateX(' + (pitchTilt * open) + 'deg) rotateY(' + yaw + 'deg)';
       if (r !== volume.r || force) {
         volume.box.style.zIndex = String(1000 - Math.round(abs * 6));
         volume.spine.style.setProperty('--shade', String(open * .38));
@@ -191,15 +214,11 @@
     position += (goal - position) * rate(drag?.moved ? 22 : 7);
     if (Math.abs(goal - position) < .0002) position = goal;
     const direction = Math.sign(position - previous);
-    if (Math.abs(position) > volumes.length * 4) {
-      const offset = Math.trunc(position / volumes.length) * volumes.length;
-      position -= offset;
-      goal -= offset;
-      if (drag) drag.origin -= offset;
-    }
-    const canTilt = pointer && hover === wrap(Math.round(position), volumes.length)
-      && Math.abs(position - goal) < .3 && !drag?.moved && !hasModal() && !reducedMotion.matches;
-    const desiredYaw = canTilt ? clamp((pointer.x - centerX) / (coverWidth / 2), -1, 1) * 4 : 0;
+    fitGroup();
+    const index = Math.round(position);
+    const canTilt = pointer && hover === index && Math.abs(position - goal) < .3 && !drag?.moved && !reducedMotion.matches;
+    const coverCenter = centerX + xAt(index - position) + groupOffset;
+    const desiredYaw = canTilt ? clamp((pointer.x - coverCenter) / (coverWidth / 2), -1, 1) * 4 : 0;
     const desiredPitch = canTilt ? clamp((centerY - pointer.y) / (height / 2), -1, 1) * 3 : 0;
     yawTilt += (desiredYaw - yawTilt) * rate(10);
     pitchTilt += (desiredPitch - pitchTilt) * rate(10);
@@ -207,38 +226,39 @@
     const liftMoving = drawBooks(rate(14), resized);
     const tiltMoving = Math.abs(yawTilt - desiredYaw) + Math.abs(pitchTilt - desiredPitch) > .005;
     if (position !== goal || tiltMoving || liftMoving) schedule();
-    else lastFrame = 0;
+    else {
+      lastFrame = 0;
+      if (Number.isInteger(position)) remember(books[index]);
+    }
   }
 
-  tabs.forEach(tab => tab.addEventListener('click', () => {
-    goTo(collections.findIndex(item => item.id === tab.dataset.id));
-  }));
-  document.getElementById('prev')?.addEventListener('click', () => step(-1));
-  document.getElementById('next')?.addEventListener('click', () => step(1));
-  opener?.addEventListener('click', () => openCurrent(opener));
+  previousButton.addEventListener('click', () => step(-1));
+  nextButton.addEventListener('click', () => step(1));
+  opener?.addEventListener('click', openCurrent);
   document.addEventListener('keydown', event => {
-    if (hasModal() || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-    if (event.target.closest('input,textarea,select,[contenteditable="true"]')) return;
+    if (!books.length || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.target !== document.body && !shelf.contains(event.target) && ![previousButton, nextButton, opener].includes(event.target)) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
       if (event.target.closest('.volume')) opener?.focus({preventScroll: true});
       step(event.key === 'ArrowRight' ? 1 : -1);
     } else if (event.target === document.body && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
-      openCurrent(opener);
+      openCurrent();
     }
   });
   shelf.addEventListener('wheel', event => {
-    if (hasModal() || event.ctrlKey || drag || !pitch) return;
-    event.preventDefault();
+    if (books.length < 2 || event.ctrlKey || drag || !pitch) return;
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
+    if ((delta < 0 && goal === 0) || (delta > 0 && goal === books.length - 1)) return;
+    event.preventDefault();
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width : 1;
     useGoal(goal + clamp(delta * unit / pitch * .55, -2, 2));
     wheelTimer = setTimeout(() => useGoal(Math.round(goal)), 155);
   }, {passive: false});
 
   shelf.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0 || !pitch || hasModal() || opener?.contains(event.target)) return;
+    if (books.length < 2 || !event.isPrimary || event.button !== 0 || !pitch || opener?.contains(event.target)) return;
     clearTimeout(wheelTimer);
     suppressClickUntil = 0;
     drag = {id: event.pointerId, origin: goal, startX: event.clientX, startY: event.clientY,
@@ -295,10 +315,48 @@
     centerY = rect.top + rect.height / 2;
   }, {passive: true});
   reducedMotion.addEventListener('change', schedule);
+
+  function replaceBooks(list) {
+    const previous = Math.round(position);
+    const currentId = books[previous]?.id || savedId;
+    const focusShelf = stage.contains(document.activeElement);
+    if (drag) release({pointerId: drag.id});
+    clearTimeout(wheelTimer);
+    if (frameId) cancelAnimationFrame(frameId);
+    frameId = 0;
+    lastFrame = 0;
+    const seen = new Set();
+    books = [];
+    for (const item of list || []) {
+      if (item.id && !seen.has(item.id)) {
+        seen.add(item.id);
+        books.push(item);
+      }
+    }
+    volumes = books.map(createVolume);
+    stage.replaceChildren(...volumes.map(volume => volume.box));
+    if (total) total.textContent = String(books.length).padStart(2, '0');
+    const retained = books.findIndex(item => item.id === currentId);
+    position = retained >= 0 ? retained : clamp(previous, 0, Math.max(0, books.length - 1));
+    goal = position;
+    previousIndex = -1;
+    hover = -1; pointer = null; pitchTilt = 0; yawTilt = 0; suppressClickUntil = 0;
+    updateControls();
+    if (!books.length) {
+      for (const label of labels) if (label) label.replaceChildren();
+      opener?.removeAttribute('aria-label');
+      return;
+    }
+    needsLayout = true;
+    updateCaption(0);
+    render(performance.now());
+    if (focusShelf) volumes[position].box.focus({preventScroll: true});
+  }
+
   window.shelfApi = {
-    goTo, step,
-    get index() { return wrap(Math.round(position), count); },
-    get coverRect() { return selectedVolume()?.cover.getBoundingClientRect(); }
+    goTo, step, replaceBooks,
+    get index() { return books.length ? Math.round(position) : -1; },
+    get coverRect() { return volumes[Math.round(position)]?.cover.getBoundingClientRect(); }
   };
-  render(performance.now());
+  replaceBooks(window.featuredBooks);
 })();
