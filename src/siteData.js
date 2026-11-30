@@ -15,7 +15,7 @@ export const siteData = {
     title: "FranSpace — A quiet archive for ideas, systems and work.",
     intro:
       "FranSpace is a personal space for organizing research themes, engineering practice, project work, and structured notes in a calm editorial form.",
-    introZh: "“为思想留白，为时间存档。”",
+    introZh: "“为思想留白，为时间存档”",
   },
 
   nav: ["Home", "Notes", "Research", "Projects", "Resources", "Journal"],
