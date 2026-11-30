@@ -3,6 +3,7 @@ import "./styles.css";
 import { siteData } from "./siteData";
 import { latexNotes } from "./content/loadLatexNotes";
 import profileImage from "../Profile picture.png";
+import qrCodeImage from "../QRCode.jpg";
 import {
   Link,
   NavLink,
@@ -10,6 +11,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigationType,
   useParams,
 } from "react-router-dom";
 
@@ -107,6 +109,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>
+        {isHome && <HomeFooter footer={appData.home.footer} />}
       </div>
     </FeaturedControls.Provider>
   );
@@ -811,6 +814,215 @@ function MetricCard({ item }) {
   );
 }
 
+function HomeFooter({ footer }) {
+  const [qrState, setQrState] = useState("closed");
+  const qrButton = useRef(null);
+
+  useEffect(() => {
+    if (qrState === "closed") return;
+    const closeOnEscape = (event) => {
+      if (event.key === "Escape") setQrState("closed");
+    };
+    const closeOutside = (event) => {
+      if (!qrButton.current?.contains(event.target)) setQrState("closed");
+    };
+    document.addEventListener("keydown", closeOnEscape);
+    document.addEventListener("pointerdown", closeOutside);
+    return () => {
+      document.removeEventListener("keydown", closeOnEscape);
+      document.removeEventListener("pointerdown", closeOutside);
+    };
+  }, [qrState]);
+
+  return (
+    <footer className="home-footer" aria-label="Personal links">
+      <div className="home-footer__hero">
+        <div className="home-footer__follow">
+          <div className="home-footer__label">{footer.followLabel}</div>
+          <div className="home-footer__socials">
+            {footer.links.map((item) => item.qrImage ? (
+              <button
+                key={item.label}
+                ref={qrButton}
+                type="button"
+                className="home-footer__social home-footer__social--qr"
+                aria-label={item.title || item.label}
+                aria-controls="home-wechat-qr"
+                aria-expanded={qrState !== "closed"}
+                onClick={() => setQrState((current) => current === "open" ? "closed" : "open")}
+                onPointerEnter={(event) => {
+                  if (event.pointerType === "mouse") setQrState((current) => current === "closed" ? "preview" : current);
+                }}
+                onPointerLeave={() => setQrState((current) => current === "preview" ? "closed" : current)}
+                onBlur={() => setQrState("closed")}
+              >
+                <HomeFooterIcon icon={item.icon} />
+                <span
+                  id="home-wechat-qr"
+                  hidden={qrState === "closed"}
+                  className="home-footer__social-popover home-footer__social-popover--qr"
+                >
+                  <img className="home-footer__qr-image" src={qrCodeImage} alt="WeChat Official Account QR code" />
+                </span>
+              </button>
+            ) : (
+              <a
+                key={item.label}
+                href={item.href}
+                target={item.href.startsWith("mailto:") ? undefined : "_blank"}
+                rel={item.href.startsWith("mailto:") ? undefined : "noopener noreferrer"}
+                className="home-footer__social"
+                aria-label={item.title || item.label}
+              >
+                <HomeFooterIcon icon={item.icon} />
+                <span className="home-footer__social-popover" aria-hidden="true">{item.title || item.label}</span>
+              </a>
+            ))}
+          </div>
+        </div>
+      </div>
+      <div className="home-footer__bottom">
+        <div>{footer.copyright}</div>
+        <div>{footer.declaration}</div>
+      </div>
+    </footer>
+  );
+}
+
+function HomeFooterIcon({ icon }) {
+  if (icon === "email") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className="home-footer__icon"
+        aria-hidden="true"
+      >
+        <path
+          d="M4.5 7.2h15a1.8 1.8 0 0 1 1.8 1.8v6a1.8 1.8 0 0 1-1.8 1.8h-15A1.8 1.8 0 0 1 2.7 15V9a1.8 1.8 0 0 1 1.8-1.8Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+        <path
+          d="m4.6 8.2 7.4 5.5 7.4-5.5"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+    );
+  }
+
+  if (icon === "github") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className="home-footer__icon"
+        aria-hidden="true"
+      >
+        <path
+          d="M12 3.2a8.8 8.8 0 0 0-2.78 17.15c.44.08.6-.19.6-.43v-1.5c-2.46.53-2.98-1.05-2.98-1.05-.4-1.03-.98-1.3-.98-1.3-.8-.55.06-.54.06-.54.89.06 1.36.92 1.36.92.78 1.35 2.06.96 2.57.73.08-.58.31-.96.56-1.18-1.97-.23-4.05-.98-4.05-4.38 0-.97.34-1.76.91-2.38-.09-.22-.39-1.13.09-2.35 0 0 .74-.24 2.42.91a8.4 8.4 0 0 1 4.4 0c1.68-1.15 2.42-.91 2.42-.91.48 1.22.18 2.13.09 2.35.57.62.91 1.41.91 2.38 0 3.41-2.08 4.15-4.06 4.37.32.28.6.82.6 1.66v2.45c0 .24.16.52.61.43A8.8 8.8 0 0 0 12 3.2Z"
+          fill="currentColor"
+        />
+      </svg>
+    );
+  }
+
+  if (icon === "repo") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className="home-footer__icon"
+        aria-hidden="true"
+      >
+        <path
+          d="M6.5 5.5h8.2a2.8 2.8 0 0 1 2.8 2.8v9.2H9.3a2.8 2.8 0 0 0-2.8 2.8V8.3a2.8 2.8 0 0 1 2.8-2.8Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M6.5 17.5h8.2a2.8 2.8 0 0 1 2.8 2.8H9.3a2.8 2.8 0 0 0-2.8-2.8Z"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinejoin="round"
+        />
+        <path
+          d="M9.5 9.3h5.1M9.5 12.1h5.1"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+        />
+      </svg>
+    );
+  }
+
+  if (icon === "xiaohongshu") {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        className="home-footer__icon"
+        aria-hidden="true"
+      >
+        <rect
+          x="4.2"
+          y="5.5"
+          width="15.6"
+          height="13"
+          rx="3.4"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+        />
+        <text
+          x="12"
+          y="14"
+          textAnchor="middle"
+          fontSize="6.2"
+          fontWeight="700"
+          letterSpacing="0.08em"
+          fill="currentColor"
+        >
+          RED
+        </text>
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="home-footer__icon"
+      aria-hidden="true"
+    >
+      <path
+        d="M10 6.2c-3.25 0-5.8 2.1-5.8 4.85 0 1.58.83 2.98 2.23 3.88l-.46 2.18 2.16-1.16c.58.12 1.2.18 1.87.18 3.24 0 5.8-2.1 5.8-4.9S13.24 6.2 10 6.2Z"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M15.2 10.2c2.63.16 4.6 1.95 4.6 4.18 0 1.26-.63 2.4-1.72 3.15l.36 1.67-1.66-.9c-.45.1-.93.14-1.43.14-2.53 0-4.58-1.6-4.82-3.7"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      <circle cx="8.3" cy="11" r="0.9" fill="currentColor" />
+      <circle cx="11.1" cy="11" r="0.9" fill="currentColor" />
+      <circle cx="13.9" cy="11" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
+
 function BackgroundTexture() {
   return (
     <>
@@ -829,10 +1041,33 @@ function BackgroundTexture() {
 
 function SiteEffects({ data }) {
   const location = useLocation();
+  const navigationType = useNavigationType();
+  const homeOffsets = useRef(new Map());
 
-  useEffect(() => {
-    window.scrollTo(0, 0);
-  }, [location.pathname]);
+  useLayoutEffect(() => {
+    if (location.pathname !== "/") {
+      window.scrollTo({top: 0, behavior: "instant"});
+      return;
+    }
+    const frame = document.querySelector(".personal-archive-frame");
+    const offset = navigationType === "POP" ? homeOffsets.current.get(location.key) : 0;
+    let waiting = Boolean(offset && frame && !frame.dataset.sized);
+    function restore() {
+      waiting = false;
+      if (offset !== undefined) window.scrollTo({top: offset, behavior: "instant"});
+    }
+    if (waiting) frame.addEventListener("archive-sized", restore, {once: true});
+    else restore();
+
+    const remember = () => {
+      if (!waiting) homeOffsets.current.set(location.key, window.scrollY);
+    };
+    window.addEventListener("scroll", remember, {passive: true});
+    return () => {
+      frame?.removeEventListener("archive-sized", restore);
+      window.removeEventListener("scroll", remember);
+    };
+  }, [location.pathname, location.key, navigationType]);
 
   useEffect(() => {
     const { title, description } = resolveRouteMeta(location.pathname, data);

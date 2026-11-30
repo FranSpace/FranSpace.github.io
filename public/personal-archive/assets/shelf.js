@@ -13,7 +13,9 @@
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
   const smooth = v => v * v * (3 - 2 * v);
-  let books = [], volumes = [];
+  const modulo = (value, count) => ((value % count) + count) % count;
+  let books = [], slots = [];
+  const art = new Map();
   const probe = document.createElement('span');
   probe.setAttribute('aria-hidden', 'true');
   probe.style.cssText = 'position:absolute;width:0;height:var(--book-h);visibility:hidden;pointer-events:none';
@@ -22,140 +24,158 @@
   let width = 0, height = 0, spineWidth = 0, coverWidth = 0;
   let perspective = 2000, gap = 0, inputPitch = 0;
   let centerX = 0, centerY = 0;
-  let position = 0;
-  let goal = position, previousIndex = -1;
-  let drag = null, suppressClickUntil = 0, wheelTimer = 0;
-  let hover = -1, pointer = null, pitchTilt = 0, yawTilt = 0;
-  let frameId = 0, lastFrame = 0, needsLayout = true;
-  let closedYaw = 0, fittedPosition = NaN;
+  let position = 0, goal = 0, previousIndex = -1;
+  let drag = null, suppressClickUntil = 0;
+  let wheelTimer = 0, wheelStart = 0;
+  let hover = null, pointer = null, pitchTilt = 0, yawTilt = 0;
+  let frameId = 0, lastFrame = 0, needsLayout = true, fittedPosition = NaN;
+  let restoreStageFocus = false;
   let savedId = null;
   try { savedId = sessionStorage.getItem(selectionKey); } catch { /* Storage is optional. */ }
 
-  function remember(book) {
-    if (!book || book.id === savedId) return;
-    savedId = book.id;
-    try { sessionStorage.setItem(selectionKey, savedId); } catch { /* Browsing still works without storage. */ }
-  }
+  function itemIndex(logical) { return modulo(logical, books.length); }
+  function slotAt(logical) { return slots[modulo(logical, slots.length)]; }
 
-  function updateControls() {
-    previousButton.disabled = Math.round(goal) <= 0;
-    nextButton.disabled = Math.round(goal) >= books.length - 1;
-    if (opener) opener.disabled = !books.length;
+  function remember(item) {
+    if (!item || item.id === savedId) return;
+    savedId = item.id;
+    try { sessionStorage.setItem(selectionKey, savedId); } catch { /* Browsing still works without storage. */ }
   }
 
   function schedule() {
     if (!frameId) frameId = requestAnimationFrame(render);
   }
-
-  function useGoal(value) {
+  function cancelWheelSnap() {
     clearTimeout(wheelTimer);
-    goal = clamp(value, 0, Math.max(0, books.length - 1));
-    updateControls();
+    wheelTimer = 0;
+  }
+  function useGoal(value) {
+    cancelWheelSnap();
+    goal = value;
     schedule();
   }
-
   function step(dir) {
-    if (dir && books.length > 1) useGoal(Math.round(goal) + Math.sign(dir));
+    if (dir && books.length) useGoal(Math.round(goal) + Math.sign(dir));
   }
-
+  function snapTo(logical) {
+    useGoal(logical);
+    position = logical;
+    updateCaption(0);
+    if (slots.length) {
+      fitWindow();
+      drawBooks(1, true);
+    }
+    remember(books[itemIndex(logical)]);
+  }
   function goTo(index, instant = false) {
     if (!Number.isInteger(index) || index < 0 || index >= books.length) return;
-    useGoal(index);
-    if (instant) {
-      position = goal;
-      updateCaption(0);
-      fitGroup();
-      drawBooks(1, true);
-      remember(books[index]);
-    }
+    const nearest = index + books.length * Math.round((position - index) / books.length);
+    if (instant) snapTo(nearest);
+    else useGoal(nearest);
   }
-
   function openCurrent() {
     if (!books.length) return;
-    const index = Math.round(position);
-    goTo(index, true);
-    window.openFeaturedBook(books[index]);
+    snapTo(Math.round(position));
+    window.openFeaturedBook(books[itemIndex(position)]);
   }
 
-  function createVolume(item, index) {
+  function createSlot() {
     const box = document.createElement('button');
     box.type = 'button';
     box.className = 'volume tape';
-    box.dataset.id = item.id;
     box.tabIndex = -1;
-    const {spine, cover, edge} = window.createVolumeFaces(item, index);
-    const faces = edge ? [spine, cover, edge] : [spine, cover];
-    faces.forEach(face => face.setAttribute('aria-hidden', 'true'));
-    box.append(...faces);
+    const slot = {box, item: -1, logical: NaN, x: 0, width: 0, lift: 0,
+      selected: null, visible: null, r: NaN, cover: null, spine: null};
     box.addEventListener('pointerenter', event => {
-      if (event.pointerType !== 'touch') { hover = index; schedule(); }
+      if (event.pointerType !== 'touch') { hover = slot; schedule(); }
     });
     box.addEventListener('pointerleave', () => {
-      if (hover === index) { hover = -1; schedule(); }
+      if (hover === slot) { hover = null; schedule(); }
     });
     box.addEventListener('click', event => {
       if (event.detail && performance.now() < suppressClickUntil) return;
-      if (Math.round(position) === index) openCurrent();
-      else goTo(index);
+      if (slot.logical === Math.round(position)) openCurrent();
+      else useGoal(slot.logical);
     });
-    return {box, cover, spine, x: 0, lift: 0, selected: null, visible: null, r: NaN};
+    stage.append(box);
+    return slot;
+  }
+
+  // Pool cells keep their button and handlers. Artwork is made once per distinct entry and cloned off-screen.
+  function assign(slot, logical) {
+    if (slot.logical === logical) return;
+    if (hover === slot) hover = null;
+    slot.logical = logical;
+    slot.box.dataset.logical = String(logical);
+    slot.lift = 0;
+    slot.r = NaN;
+    const index = itemIndex(logical);
+    if (slot.item === index) return;
+    slot.item = index;
+    slot.selected = null;
+    slot.box.dataset.id = books[index].id;
+    if (!art.has(index)) art.set(index, window.createVolumeFaces(books[index], index));
+    const faces = art.get(index);
+    slot.spine = faces.spine.cloneNode(true);
+    slot.cover = faces.cover.cloneNode(true);
+    slot.box.replaceChildren(slot.spine, slot.cover);
+    if (faces.edge) slot.box.append(faces.edge.cloneNode(true));
   }
 
   const radians = degrees => degrees * Math.PI / 180;
+  const closedYaw = -2.5;
   function projectedWidth(open) {
-    const yaw = radians(closedYaw + (-86 - closedYaw) * open);
+    const yaw = radians(closedYaw + (-90 - closedYaw) * open);
     const roll = radians(3.7 * open);
     const face = spineWidth * Math.cos(yaw) + coverWidth * Math.abs(Math.sin(yaw));
     const scale = perspective / (perspective - height * .48 * open);
     return (face * Math.cos(roll) + height * Math.sin(roll)) * scale;
   }
-
   function measure() {
     const rect = shelf.getBoundingClientRect();
     width = rect.width;
     height = probe.getBoundingClientRect().height;
-    if (!width || !height) return;
+    if (!width || !height || !books.length) return;
     centerX = rect.left + width / 2;
     centerY = rect.top + rect.height / 2;
     perspective = parseFloat(getComputedStyle(shelf).perspective) || 2000;
-    spineWidth = height * 0.19;
-    coverWidth = height * 0.68;
-    const availablePitch = (width * .925 - projectedWidth(1)) / Math.max(1, books.length - 1);
-    // Four or more entries fill the display. A pair stays together, with the same spacing as a small group.
-    let pitch = Math.max(height * .235, availablePitch);
-    if (books.length < 4) pitch = Math.min(pitch, height * .94);
-    const faceTarget = pitch - clamp(pitch * .14, height * .025, height * .12);
-    const diagonal = Math.hypot(spineWidth, coverWidth);
-    const yaw = Math.asin(clamp(faceTarget / diagonal, 0, 1)) - Math.atan2(spineWidth, coverWidth);
-    closedYaw = -clamp(yaw * 180 / Math.PI, 2, 26);
-    gap = Math.max(height * .018, pitch - projectedWidth(0));
-    inputPitch = Math.min(pitch, height * .48);
-    fittedPosition = NaN;
+    spineWidth = height * .19;
+    coverWidth = height * .68;
+    gap = Math.max(3, height * .021);
+    inputPitch = projectedWidth(0) + gap;
     shelf.style.setProperty('--spine-w', spineWidth + 'px');
     shelf.style.setProperty('--cover-w', coverWidth + 'px');
+
+    // A viewport-sized window and two spare slots on each side keep recycling outside the clipped shelf.
+    const needed = 2 * Math.ceil(width / (2 * inputPitch)) + 5;
+    const n = books.length;
+    const capacity = n <= needed / 2 ? Math.ceil(needed / n) * n : needed;
+    if (capacity !== slots.length) restoreStageFocus ||= stage.contains(document.activeElement);
+    while (slots.length < capacity) slots.push(createSlot());
+    while (slots.length > capacity) slots.pop().box.remove();
+    fittedPosition = NaN;
   }
 
-  function fitGroup() {
-    if (fittedPosition === position || !volumes.length) return;
+  function fitWindow() {
+    if (fittedPosition === position || !slots.length) return;
     fittedPosition = position;
+    const first = Math.round(position) - Math.floor(slots.length / 2);
     let extent = 0;
-    for (let i = 0; i < volumes.length; i++) {
-      const open = smooth(Math.max(0, 1 - Math.abs(i - position)));
-      const face = projectedWidth(open);
-      volumes[i].x = extent + face / 2;
-      extent += face + gap;
+    for (let logical = first; logical < first + slots.length; logical++) {
+      const slot = slotAt(logical);
+      assign(slot, logical);
+      const open = smooth(Math.max(0, 1 - Math.abs(logical - position)));
+      slot.width = projectedWidth(open);
+      slot.x = extent + slot.width / 2;
+      extent += slot.width + gap;
     }
-    extent -= gap;
     const left = Math.floor(position), right = Math.ceil(position);
-    const focus = volumes[left].x + (volumes[right].x - volumes[left].x) * (position - left);
-    const room = Math.max(0, (width - projectedWidth(1)) / 2 - 12);
-    // Centre short rows in full. For a long row, pan just enough to keep the selected item inside the display.
-    const offset = clamp(focus - extent / 2, -room, room) - focus;
-    for (const volume of volumes) volume.x += offset;
+    const anchor = slotAt(left).x + (slotAt(right).x - slotAt(left).x) * (position - left);
+    for (const slot of slots) slot.x -= anchor;
   }
 
   function updateCaption(direction) {
-    const index = Math.round(position);
+    const index = itemIndex(Math.round(position));
     if (index === previousIndex) return;
     const item = books[index];
     const values = [String(index + 1).padStart(2, '0'), item.title, [item.section, item.meta].filter(Boolean).join(' / '), item.description];
@@ -181,51 +201,52 @@
   }
 
   function drawBooks(liftRate, force) {
-    const selected = Math.round(position);
+    const center = slotAt(Math.round(position));
+    const focusFollows = restoreStageFocus || stage.contains(document.activeElement);
     let moving = false;
-    for (let slot = 0; slot < volumes.length; slot++) {
-      const volume = volumes[slot];
-      const r = slot - position;
-      const abs = Math.abs(r);
-      const selectedNow = slot === selected;
-      if (volume.selected !== selectedNow) {
-        volume.selected = selectedNow;
-        volume.box.tabIndex = selectedNow ? 0 : -1;
-        volume.box.classList.toggle('active', selectedNow);
-        volume.box.setAttribute('aria-pressed', String(selectedNow));
-        const item = books[slot];
-        const action = selectedNow ? (item.actionLabel || '查看详情') : '选择第' + (slot + 1) + '项';
-        volume.box.setAttribute('aria-label', action + '，' + item.title);
+    for (const slot of slots) {
+      const selected = slot === center;
+      if (slot.selected !== selected) {
+        slot.selected = selected;
+        slot.box.tabIndex = selected ? 0 : -1;
+        slot.box.classList.toggle('active', selected);
+        slot.box.setAttribute('aria-pressed', String(selected));
+        if (selected) slot.box.removeAttribute('aria-hidden');
+        const item = books[slot.item];
+        const action = selected ? (item.actionLabel || '查看详情') : '选择第' + (slot.item + 1) + '项';
+        slot.box.setAttribute('aria-label', action + '，' + item.title);
       }
-      const x = volume.x;
-      const visible = Math.abs(x) < width / 2 + coverWidth;
-      if (volume.visible !== visible) {
-        volume.box.style.visibility = visible ? 'visible' : 'hidden';
-        volume.visible = visible;
+      const visible = Math.abs(slot.x) < width / 2 + slot.width / 2 + 3;
+      if (slot.visible !== visible) {
+        slot.box.style.visibility = visible ? 'visible' : 'hidden';
+        slot.visible = visible;
       }
-      if (!visible) { volume.r = NaN; volume.lift = 0; continue; }
-      const desiredLift = hover === slot && !selectedNow && !drag?.moved ? 1 : 0;
-      const previousLift = volume.lift;
-      volume.lift += (desiredLift - volume.lift) * liftRate;
-      if (Math.abs(desiredLift - volume.lift) < .001) volume.lift = desiredLift;
+      if (!visible) { slot.r = NaN; slot.lift = 0; continue; }
+      const r = slot.logical - position, abs = Math.abs(r);
+      const desiredLift = hover === slot && !selected && !drag?.moved ? 1 : 0;
+      const previousLift = slot.lift;
+      slot.lift += (desiredLift - slot.lift) * liftRate;
+      if (Math.abs(desiredLift - slot.lift) < .001) slot.lift = desiredLift;
       else moving = true;
-      // Pointer-only tilt never rewrites the transforms of the closed boxes.
-      if (!force && r === volume.r && volume.lift === previousLift && abs >= 1) continue;
+      if (!force && r === slot.r && slot.lift === previousLift && abs >= 1) continue;
       const open = smooth(Math.max(0, 1 - abs));
-      const y = -height * (open * .035 + volume.lift * .045);
+      const y = -height * (open * .035 + slot.lift * .045);
       const z = height * .48 * open;
-      // Place the centre at x in screen coordinates even when the selected object moves toward the viewer.
-      const worldX = x * (1 - z / perspective);
-      const viewAngle = -Math.atan2(x, perspective) * 180 / Math.PI;
-      const yaw = viewAngle + closedYaw + (-86 + yawTilt - closedYaw) * open;
-      volume.box.style.transform = 'translate3d(' + worldX + 'px,' + y + 'px,' + z + 'px) rotateZ(' + (-3.7 * open) + 'deg) rotateX(' + (pitchTilt * open) + 'deg) rotateY(' + yaw + 'deg)';
-      if (r !== volume.r || force) {
-        volume.box.style.zIndex = String(1000 - Math.round(abs * 6));
-        volume.spine.style.setProperty('--shade', String(open * .38));
-        volume.cover.style.setProperty('--shade', String((1 - open) * .34));
-        volume.r = r;
+      const worldX = slot.x * (1 - z / perspective);
+      const viewAngle = -Math.atan2(slot.x, perspective) * 180 / Math.PI;
+      const yaw = viewAngle + closedYaw + (-90 + yawTilt - closedYaw) * open;
+      slot.box.style.transform = 'translate3d(' + worldX + 'px,' + y + 'px,' + z + 'px) rotateZ(' + (-3.7 * open) + 'deg) rotateX(' + (pitchTilt * open) + 'deg) rotateY(' + yaw + 'deg)';
+      if (r !== slot.r || force) {
+        slot.box.style.zIndex = String(1000 - Math.round(abs * 6));
+        slot.spine.style.setProperty('--shade', String(open * .38));
+        slot.cover.style.setProperty('--shade', String((1 - open) * .34));
+        slot.r = r;
       }
     }
+    if (focusFollows && document.activeElement !== center.box) center.box.focus({preventScroll: true});
+    restoreStageFocus = false;
+    // Only the central instance belongs in the accessibility tree. All duplicate spines are pointer shortcuts.
+    for (const slot of slots) if (slot !== center && !slot.box.hasAttribute('aria-hidden')) slot.box.setAttribute('aria-hidden', 'true');
     return moving;
   }
 
@@ -236,16 +257,15 @@
     const rate = damping => reducedMotion.matches ? 1 : -Math.expm1(-damping * dt);
     const resized = needsLayout;
     if (resized) { needsLayout = false; measure(); }
-    if (!height || !volumes.length) { lastFrame = 0; return; }
+    if (!height || !slots.length) { lastFrame = 0; return; }
     const previous = position;
     position += (goal - position) * rate(drag?.moved ? 22 : 7);
     if (Math.abs(goal - position) < .0002) position = goal;
     const direction = Math.sign(position - previous);
-    fitGroup();
-    const index = Math.round(position);
-    const canTilt = pointer && hover === index && Math.abs(position - goal) < .3 && !drag?.moved && !reducedMotion.matches;
-    const coverCenter = centerX + volumes[index].x;
-    const desiredYaw = canTilt ? clamp((pointer.x - coverCenter) / (coverWidth / 2), -1, 1) * 4 : 0;
+    fitWindow();
+    const center = slotAt(Math.round(position));
+    const canTilt = pointer && hover === center && Math.abs(position - goal) < .3 && !drag?.moved && !reducedMotion.matches;
+    const desiredYaw = canTilt ? clamp((pointer.x - centerX - center.x) / (coverWidth / 2), -1, 1) * 4 : 0;
     const desiredPitch = canTilt ? clamp((centerY - pointer.y) / (height / 2), -1, 1) * 3 : 0;
     yawTilt += (desiredYaw - yawTilt) * rate(10);
     pitchTilt += (desiredPitch - pitchTilt) * rate(10);
@@ -255,7 +275,7 @@
     if (position !== goal || tiltMoving || liftMoving) schedule();
     else {
       lastFrame = 0;
-      if (Number.isInteger(position)) remember(books[index]);
+      if (Number.isInteger(position)) remember(books[itemIndex(position)]);
     }
   }
 
@@ -267,43 +287,43 @@
     if (event.target !== document.body && !shelf.contains(event.target) && ![previousButton, nextButton, opener].includes(event.target)) return;
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault();
-      if (event.target.closest('.volume')) opener?.focus({preventScroll: true});
       step(event.key === 'ArrowRight' ? 1 : -1);
     } else if (event.target === document.body && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       openCurrent();
     }
   });
-  function pageScrollsVertically() {
-    const scrolls = doc => {
-      const root = doc.scrollingElement;
-      return root && root.scrollHeight > root.clientHeight + 1;
-    };
-    if (scrolls(document)) return true;
-    try { return window.parent !== window && scrolls(window.parent.document); }
-    catch { return false; }
-  }
   shelf.addEventListener('wheel', event => {
-    if (books.length < 2 || event.ctrlKey || drag || !inputPitch) return;
-    if (!event.shiftKey && Math.abs(event.deltaY) >= Math.abs(event.deltaX) && pageScrollsVertically()) return;
+    if (!books.length || !inputPitch || drag || !event.cancelable || event.defaultPrevented || event.ctrlKey || event.metaKey) return;
     const delta = Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : event.deltaY;
-    if ((delta < 0 && goal === 0) || (delta > 0 && goal === books.length - 1)) return;
+    if (!delta) return;
     event.preventDefault();
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? width : 1;
-    useGoal(goal + clamp(delta * unit / inputPitch * .55, -2, 2));
-    wheelTimer = setTimeout(() => useGoal(Math.round(goal)), 155);
+    if (!wheelTimer) wheelStart = Math.round(goal);
+
+    // Trackpads send pixel streams; mouse wheels can also send whole lines or pages.
+    let turns = delta / clamp(inputPitch, 85, 115);
+    if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) turns = Math.sign(delta) * Math.ceil(Math.abs(delta) / 3);
+    if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) turns = delta;
+    useGoal(goal + clamp(turns, -3, 3));
+    wheelTimer = setTimeout(() => {
+      const travel = goal - wheelStart;
+      // A short intentional stroke advances once, while tiny residual deltas settle back.
+      const steps = Math.abs(travel) < .22 ? 0 : Math.max(1, Math.round(Math.abs(travel)));
+      useGoal(wheelStart + Math.sign(travel) * steps);
+    }, 160);
   }, {passive: false});
 
   shelf.addEventListener('pointerdown', event => {
-    if (books.length < 2 || !event.isPrimary || event.button !== 0 || !inputPitch || opener?.contains(event.target)) return;
-    clearTimeout(wheelTimer);
+    if (!books.length || !event.isPrimary || event.button !== 0 || !inputPitch || opener?.contains(event.target)) return;
+    if (event.pointerType === 'mouse' && event.target.closest('.volume')?.tabIndex < 0) event.preventDefault();
+    cancelWheelSnap();
     suppressClickUntil = 0;
     drag = {id: event.pointerId, origin: goal, startX: event.clientX, startY: event.clientY,
       lastX: event.clientX, lastTime: event.timeStamp, velocity: 0, moved: false};
   });
   function track(event) {
     if (event.pointerType !== 'touch') pointer = {x: event.clientX, y: event.clientY};
-    if (!drag || drag.id !== event.pointerId) { if (hover >= 0) schedule(); return; }
+    if (!drag || drag.id !== event.pointerId) { if (hover !== null) schedule(); return; }
     const dx = event.clientX - drag.startX;
     if (!drag.moved) {
       const dy = event.clientY - drag.startY;
@@ -312,7 +332,7 @@
       drag.moved = true;
       shelf.setPointerCapture(event.pointerId);
       shelf.classList.add('dragging');
-      hover = -1;
+      hover = null;
     }
     const elapsed = Math.max(1, event.timeStamp - drag.lastTime);
     const speed = (drag.lastX - event.clientX) / (inputPitch * elapsed);
@@ -338,10 +358,10 @@
   document.addEventListener('pointerup', release);
   document.addEventListener('pointercancel', release);
   shelf.addEventListener('lostpointercapture', event => { if (event.target === shelf) release(event); });
-  shelf.addEventListener('pointerleave', () => { pointer = null; hover = -1; schedule(); });
+  shelf.addEventListener('pointerleave', () => { pointer = null; hover = null; schedule(); });
   window.addEventListener('blur', () => {
     if (drag) release({pointerId: drag.id});
-    pointer = null; hover = -1; schedule();
+    pointer = null; hover = null; schedule();
   });
   const resize = () => { needsLayout = true; schedule(); };
   new ResizeObserver(resize).observe(shelf);
@@ -354,11 +374,11 @@
   reducedMotion.addEventListener('change', schedule);
 
   function replaceBooks(list) {
-    const previous = Math.round(position);
+    const previous = books.length ? itemIndex(Math.round(position)) : 0;
     const currentId = books[previous]?.id || savedId;
-    const focusShelf = stage.contains(document.activeElement);
+    restoreStageFocus = stage.contains(document.activeElement);
     if (drag) release({pointerId: drag.id});
-    clearTimeout(wheelTimer);
+    cancelWheelSnap();
     if (frameId) cancelAnimationFrame(frameId);
     frameId = 0;
     lastFrame = 0;
@@ -370,30 +390,33 @@
         books.push(item);
       }
     }
-    volumes = books.map(createVolume);
-    stage.replaceChildren(...volumes.map(volume => volume.box));
+    art.clear();
+    slots = [];
+    stage.replaceChildren();
     if (total) total.textContent = String(books.length).padStart(2, '0');
     const retained = books.findIndex(item => item.id === currentId);
-    position = retained >= 0 ? retained : clamp(previous, 0, Math.max(0, books.length - 1));
+    position = retained >= 0 ? retained : Math.min(previous, Math.max(0, books.length - 1));
     goal = position;
     previousIndex = -1;
-    hover = -1; pointer = null; pitchTilt = 0; yawTilt = 0; suppressClickUntil = 0;
-    updateControls();
+    fittedPosition = NaN;
+    hover = null; pointer = null; pitchTilt = 0; yawTilt = 0; suppressClickUntil = 0;
+    previousButton.disabled = nextButton.disabled = !books.length;
+    if (opener) opener.disabled = !books.length;
     if (!books.length) {
       for (const label of labels) if (label) label.replaceChildren();
       opener?.removeAttribute('aria-label');
+      restoreStageFocus = false;
       return;
     }
     needsLayout = true;
     updateCaption(0);
     render(performance.now());
-    if (focusShelf) volumes[position].box.focus({preventScroll: true});
   }
 
   window.shelfApi = {
     goTo, step, replaceBooks,
-    get index() { return books.length ? Math.round(position) : -1; },
-    get coverRect() { return volumes[Math.round(position)]?.cover.getBoundingClientRect(); }
+    get index() { return books.length ? itemIndex(Math.round(position)) : -1; },
+    get coverRect() { return slots.length ? slotAt(Math.round(position)).cover?.getBoundingClientRect() : undefined; }
   };
   replaceBooks(window.featuredBooks);
 })();

@@ -8,6 +8,42 @@
     return;
   }
 
+  // Size the artwork against the outer viewport, then fit the frame to the actual content.
+  const home = document.querySelector('.home');
+  const root = document.documentElement;
+  const header = parent.document.querySelector('.site-header');
+  function readViewport() {
+    const available = Math.max(1, parent.innerHeight - (header?.offsetHeight || 0));
+    root.style.setProperty('--host-vh', (available / 100) + 'px');
+    root.toggleAttribute('data-short-viewport', available <= 760);
+  }
+  function fitContent() {
+    const height = Math.ceil(home.getBoundingClientRect().height);
+    if (!height) return;
+    const cssHeight = height + 'px';
+    if (host.style.height !== cssHeight) host.style.height = cssHeight;
+    if (!host.dataset.sized) {
+      host.dataset.sized = 'true';
+      host.dispatchEvent(new parent.Event('archive-sized'));
+    }
+  }
+  const contentSize = new ResizeObserver(fitContent);
+  const headerSize = new ResizeObserver(readViewport);
+  function observeSize() {
+    readViewport();
+    contentSize.observe(home);
+    if (header) headerSize.observe(header);
+    parent.addEventListener('resize', readViewport);
+  }
+  function stopObservingSize() {
+    contentSize.disconnect();
+    headerSize.disconnect();
+    parent.removeEventListener('resize', readViewport);
+  }
+  observeSize();
+  window.addEventListener('pagehide', stopObservingSize);
+  window.addEventListener('pageshow', observeSize);
+
   function readSelection() {
     try {
       const items = JSON.parse(host.dataset.featuredBooks || '[]');
